@@ -13,6 +13,13 @@ import java.io.IOException
  */
 class BirdPhotosTest {
     @Test
+    fun `每日照片按卡片尺寸和解码上限选取采样倍数`() {
+        assertEquals(4, BirdPhotos.sampleSize(8000, 6000, 1080, 500))
+        assertEquals(1, BirdPhotos.sampleSize(1280, 720, 1080, 500))
+        assertEquals(2, BirdPhotos.sampleSize(12000, 500, 1080, 500))
+    }
+
+    @Test
     fun `同一观察逐张查找授权照片并使用照片署名`() {
         val result = BirdPhotos.parseINaturalist("""{"results":[{"photos":[{"url":"a"},{"url":"b","license_code":"cc-by","attribution":"Birdwatcher (CC BY)"}]}]}""")
         assertEquals(BirdPhoto("b", "iNaturalist · Birdwatcher (CC BY)"), result.photo)

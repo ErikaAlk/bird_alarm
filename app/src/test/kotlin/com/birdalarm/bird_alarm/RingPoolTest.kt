@@ -5,6 +5,12 @@ import org.junit.Test
 
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
+    @Test
+    fun `目录不能当作本机录音`() {
+        org.junit.Assert.assertTrue(java.io.File("/").isDirectory)
+        assertEquals(listOf(starter), ringablePool("$starter\n/"))
+    }
+
     private val downloaded = "/data/user/0/com.birdalarm.bird_alarm/files/bird_sounds/xc-1.m4a"
     private val starter = "sounds/parus_cinereus.m4a"
 

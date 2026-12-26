@@ -25,11 +25,19 @@ object LightSync {
 
     fun schedule(context: Context, delay: Duration) {
         if (!Permissions.canSchedule(context)) return
+        val prefs = nativePrefs(context)
+        val now = System.currentTimeMillis()
+        val pending = prefs.getLong("light_recheck_at", 0L)
+        val at = minOf(now + delay.toMillis(), pending.takeIf { it > now } ?: Long.MAX_VALUE)
         context.getSystemService(AlarmManager::class.java)
-            .setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delay.toMillis(), pendingIntent(context))
+            .setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent(context))
+        prefs.edit().putLong("light_recheck_at", at).apply()
     }
 
-    fun cancel(context: Context) = context.getSystemService(AlarmManager::class.java).cancel(pendingIntent(context))
+    fun cancel(context: Context) {
+        context.getSystemService(AlarmManager::class.java).cancel(pendingIntent(context))
+        nativePrefs(context).edit().remove("light_recheck_at").apply()
+    }
 
     private fun pendingIntent(context: Context) = PendingIntent.getBroadcast(
         context, REQUEST_CODE, Intent(context, LightSyncReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

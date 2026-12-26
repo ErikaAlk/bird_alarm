@@ -37,7 +37,6 @@ class BootReceiver : BroadcastReceiver() {
         val clockChanged = intent.action == Intent.ACTION_TIMEZONE_CHANGED || intent.action == Intent.ACTION_TIME_CHANGED
         val hasQueue = nativePrefs(context).contains("upcoming_triggers")
         val unlocked = context.getSystemService(android.os.UserManager::class.java).isUserUnlocked
-        if (clockChanged && !hasQueue) return
         if (unlocked) {
             (context.applicationContext as BirdApplication).initializeBackup()
             if (Store.needsLightSync(context)) LightSync.schedule(context, Duration.ofMinutes(1))
@@ -47,15 +46,8 @@ class BootReceiver : BroadcastReceiver() {
         if (!clockChanged && !NativeAlarmPlayer.isPlaying()) AlarmControl.stopSound(context)
         val now = System.currentTimeMillis()
         if (hasQueue) AlarmControl.adjustTimeZone(context)
-        val first = readUpcomingTriggers(context).firstOrNull()
-        if (first != null && awaitingDelivery(first, now)) {
-            armAlarmAt(context, first)
-        } else if (hasQueue) {
-            armNextUpcoming(context, now)
-        }
-        val snoozeUntil = nativePrefs(context)
-            .getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
-        if (snoozeUntil > now || awaitingDelivery(snoozeUntil, now)) armSnooze(context, snoozeUntil)
+        if (hasQueue) restoreRegular(context, now)
+        restoreSnooze(context, now)
         if (hasQueue && unlocked) refreshQueue(context, clockChanged)
     }
 

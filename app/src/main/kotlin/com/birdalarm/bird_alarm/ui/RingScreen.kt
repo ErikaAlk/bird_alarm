@@ -1,7 +1,8 @@
 package com.birdalarm.bird_alarm.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,10 +53,10 @@ const val SWIPE_FLING_DP_S = 900f
 enum class Swipe { Dismiss, Snooze, None }
 
 /** 松手时该干什么：上滑（或向上甩）关闭，下滑（或向下甩）贪睡，都不够就弹回。 */
-fun swipeOutcome(dragDp: Float, velocityDpS: Float, crossedDuringDrag: Boolean = false): Swipe = when {
+fun swipeOutcome(dragDp: Float, velocityDpS: Float, crossedDuringDrag: Boolean = false, heldMillis: Long = 0): Swipe = when {
     dragDp <= -SWIPE_THRESHOLD_DP -> Swipe.Dismiss
     dragDp >= SWIPE_THRESHOLD_DP -> Swipe.Snooze
-    crossedDuringDrag -> Swipe.None
+    crossedDuringDrag || heldMillis > 40L -> Swipe.None
     dragDp < 0 && velocityDpS <= -SWIPE_FLING_DP_S -> Swipe.Dismiss
     dragDp > 0 && velocityDpS >= SWIPE_FLING_DP_S -> Swipe.Snooze
     else -> Swipe.None
@@ -110,21 +111,26 @@ fun RingScreen(asset: String) {
         Modifier.fillMaxSize().background(c.bg.current).pointerInput(Unit) {
             val tracker = VelocityTracker()
             var crossedDuringDrag = false
-            detectVerticalDragGestures(
-                onDragStart = {
+            var lastMove = 0L
+            detectDragGestures(
+                orientationLock = Orientation.Vertical,
+                onDragStart = { down, _, _ ->
                     tracker.resetTracking()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    lastMove = down.uptimeMillis
                     crossedDuringDrag = false
                 },
-                onDragEnd = {
+                onDragEnd = { up ->
                     val v = with(density) { tracker.calculateVelocity().y.toDp().value }
-                    val outcome = swipeOutcome(drag, v, crossedDuringDrag)
+                    val outcome = swipeOutcome(drag, v, crossedDuringDrag, up.uptimeMillis - lastMove)
                     if (outcome == Swipe.None) reset() else act(outcome)
                 },
                 onDragCancel = { reset() },
             ) { change, amount ->
-                if (fired) return@detectVerticalDragGestures
+                if (fired || amount.y == 0f) return@detectDragGestures
+                lastMove = change.uptimeMillis
                 tracker.addPosition(change.uptimeMillis, change.position)
-                drag += with(density) { amount.toDp().value }
+                drag += with(density) { amount.y.toDp().value }
                 val crossed = passedThreshold(drag)
                 if (crossed) crossedDuringDrag = true
                 // 越过 / 退回触发线都震一下：这是盲操时唯一的反馈

@@ -15,6 +15,40 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `跨夏令时的日出按实际分钟数提前`() {
+        val zone = ZoneId.of("Europe/Berlin")
+        val ring = LocalDateTime.of(2026, 3, 29, 3, 10)
+        val start = lightStartTimes(listOf(ring to alarm(RepeatRule.Weekdays, lead = 20)), zone).single()
+        assertEquals(20 * 60_000L, ring.epochMillis(zone) - start)
+        val autumn = LocalDateTime.of(2026, 10, 25, 3, 10)
+        val second = lightStartTimes(listOf(autumn to alarm(RepeatRule.Weekdays, lead = 20)), zone).single()
+        assertEquals(20 * 60_000L, autumn.epochMillis(zone) - second)
+    }
+
+    @Test
+    fun `秋季时钟回拨后不再安排已经响过的时刻`() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val now = LocalDateTime.of(2026, 10, 25, 2, 10)
+        val second = now.atZone(berlin).withLaterOffsetAtOverlap().toInstant().toEpochMilli()
+        val alarm = alarm(RepeatRule.Weekdays, LocalTime.of(2, 30))
+        assertEquals(now.plusDays(1).plusMinutes(20), alarm.nextOccurrence(now, zone = berlin, afterMillis = second))
+    }
+
+    @Test
+    fun `春季跳时按实际响铃顺序排队并合并重复时刻`() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val day = LocalDate.of(2026, 3, 29)
+        val alarms = listOf(2 to 30, 3 to 10, 3 to 30).map { (h, m) ->
+            alarm(RepeatRule.Weekdays, LocalTime.of(h, m), id = "$h:$m")
+        }
+        val queue = upcomingOccurrences(alarms, day.atStartOfDay(), count = 3, zone = berlin)
+        assertEquals(listOf(day.atTime(3, 10), day.atTime(3, 30), day.plusDays(1).atTime(2, 30)), queue.map { it.first })
+        assertEquals("2:30", queue[1].second.id)
+        assertEquals(day.plusDays(1).atTime(2, 30),
+            upcomingOccurrences(alarms, day.atTime(3, 20), setOf(day.atTime(3, 30)), 1, berlin).single().first)
+    }
+
+    @Test
     fun `后台补排保留刚到点的正式闹钟和贪睡`() {
         val now = ms(9, 28, 7, 0)
         assertTrue(awaitingDelivery(now, now))
@@ -116,7 +150,7 @@ class ScheduleTest {
     fun `光闹钟时刻 = 响铃减提前量，去重升序`() {
         val at = LocalDateTime.of(2026, 9, 29, 7, 0)
         assertEquals(
-            listOf(LocalDateTime.of(2026, 9, 29, 6, 50), LocalDateTime.of(2026, 9, 30, 7, 0)),
+            listOf(LocalDateTime.of(2026, 9, 29, 6, 50), LocalDateTime.of(2026, 9, 30, 7, 0)).map { it.epochMillis() },
             lightStartTimes(listOf(at.plusDays(1) to alarm(RepeatRule.ClassSchedule, lead = 0), at to alarm(RepeatRule.ClassSchedule, lead = 10), at.plusMinutes(5) to alarm(RepeatRule.ClassSchedule, lead = 15))),
         )
     }

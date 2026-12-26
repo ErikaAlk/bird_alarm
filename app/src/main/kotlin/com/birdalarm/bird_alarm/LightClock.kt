@@ -2,17 +2,28 @@ package com.birdalarm.bird_alarm
 
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 
 /** 灯开始亮之后这段时间内不改它的设置：日出最长持续 30 分钟，改时间会打断正在亮的日出。HA 侧用同一个值。 */
 const val LIGHT_GLOW_MINUTES = 40L
 
 /** 灯里只有一个“日出唤醒”（一个时刻加星期），这是它现在该有的样子。 */
 sealed interface LightPlan {
+    /** 蓝牙设备只保存一个时分和星期，不能把其它候选时间当作正在亮灯。 */
+    fun programmedTimes(times: List<LocalDateTime>): List<LocalDateTime> = when (this) {
+        is On -> times.filter { at ->
+            at >= next && at < next.plusWeeks(1) && at.toLocalTime() == next.toLocalTime() &&
+                weekdays and (1 shl (at.dayOfWeek.value - 1)) != 0
+        }
+        Off -> emptyList()
+        is Glowing -> error("日出期间不能写入计划")
+    }
+
     /** 在 [next] 的时刻亮，[weekdays] 是星期掩码：bit0 = 周一 … bit6 = 周日。 */
     data class On(val next: LocalDateTime, val weekdays: Int) : LightPlan {
-        fun isGlowing(now: LocalDateTime): Boolean {
+        fun isGlowing(now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): Boolean {
             val latest = now.toLocalDate().atTime(next.toLocalTime()).let { if (it > now) it.minusDays(1) else it }
-            return latest >= next && latest > now.minusMinutes(LIGHT_GLOW_MINUTES) &&
+            return latest >= next && now.epochMillis(zone) - latest.epochMillis(zone) in 0 until LIGHT_GLOW_MINUTES * 60_000L &&
                 weekdays and (1 shl (latest.dayOfWeek.value - 1)) != 0
         }
     }

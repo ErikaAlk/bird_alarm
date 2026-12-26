@@ -18,6 +18,17 @@ data class PhotoResult(val status: PhotoStatus, val photo: BirdPhoto? = null)
  * 只取 CC 授权的照片（iNaturalist 票数最高的往往是 All rights reserved）；图片自己下到本地再显示（能设超时、能缓存）。
  */
 object BirdPhotos {
+    /** 优先保留裁切后所需的像素，超大原图解码控制在约四百万像素内。 */
+    fun sampleSize(width: Int, height: Int, targetWidth: Int, targetHeight: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        require(targetWidth > 0 && targetHeight > 0)
+        var sample = 1
+        while (width / sample / 2 >= targetWidth && height / sample / 2 >= targetHeight ||
+            (width.toLong() / sample).coerceAtLeast(1) * (height / sample).coerceAtLeast(1) > 4_194_304L
+        ) sample *= 2
+        return sample
+    }
+
     private const val PREFIX = "bird_photo_v2_"
     private const val CC_LICENSES = "cc0,cc-by,cc-by-nc,cc-by-sa,cc-by-nc-sa,cc-by-nd,cc-by-nc-nd"
     // 「确实没有」也别记一辈子：物种照片会陆续被人补上

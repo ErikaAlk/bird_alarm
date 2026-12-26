@@ -94,6 +94,13 @@ fun cancelSnooze(context: Context) {
     context.getSystemService(NotificationManager::class.java).cancel(AlarmReceiver.SNOOZE_NOTIFICATION_ID)
 }
 
+fun restoreSnooze(context: Context, now: Long) {
+    val until = nativePrefs(context).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
+    if (until == 0L) return
+    if (until > now || awaitingDelivery(until, now)) armSnooze(context, until)
+    else cancelSnooze(context)
+}
+
 // setAlarmClock 的 show-intent：点系统状态栏「下一个闹钟」芯片时打开本应用（仅查看入口，不带 launch_alarm）。
 fun alarmShowIntent(context: Context): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).apply {
@@ -194,6 +201,14 @@ fun readUpcomingTriggers(context: Context): List<Long> {
         .getString("upcoming_triggers", null)
     if (raw.isNullOrBlank()) return emptyList()
     return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.sorted()
+}
+
+/** 初始化课表前直接注册已存的闹钟，保留刚到点但还未送达的那一次。 */
+fun restoreRegular(context: Context, now: Long) {
+    val queue = readUpcomingTriggers(context)
+    val remaining = queue.dropWhile { it <= now && !awaitingDelivery(it, now) }
+    if (remaining.size != queue.size) saveUpcomingTriggers(context, remaining.joinToString(","))
+    remaining.firstOrNull()?.let { armAlarmAt(context, it) }
 }
 
 // 排掉「截止 throughMillis（含）之前」的所有发生，把剩下最早且晚于现在的那一次完整排上。

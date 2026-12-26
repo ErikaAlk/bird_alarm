@@ -20,8 +20,9 @@ object Http {
             setRequestProperty("User-Agent", USER_AGENT)
         }
 
-    fun get(url: String, timeoutMs: Int = 12_000): String {
+    fun get(url: String, timeoutMs: Int = 12_000, followRedirects: Boolean = true): String {
         val conn = open(url, timeoutMs)
+        conn.instanceFollowRedirects = followRedirects
         try {
             if (conn.responseCode != 200) throw HttpStatusException(conn.responseCode)
             return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -34,6 +35,7 @@ object Http {
     fun postJson(url: String, body: String, timeoutMs: Int = 10_000): Int {
         val conn = open(url, timeoutMs).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }

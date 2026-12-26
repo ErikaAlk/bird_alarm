@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -77,10 +80,11 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
     val term = query.trim()
-    val matches by produceState<List<BirdName>?>(null, term, names) {
-        value = null
-        value = withContext(Dispatchers.Default) { Store.filterNames(term, names) }
+    val search by produceState<Pair<String, List<BirdName>>?>(null, term, names) {
+        value = if (term.isEmpty() || names.isEmpty()) null
+        else term to withContext(Dispatchers.Default) { Store.filterNames(term, names) }
     }
+    val matches = search?.takeIf { it.first == term }?.second
     val results = matches.orEmpty()
     val today = rememberMinuteClock().value.toLocalDate()
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
@@ -120,9 +124,13 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     }
 }
 
-/** 下载中显示进度环（进度未知时转圈），否则是行尾的状态图标。 */
 @Composable
-private fun DownloadState(progress: Float?) {
+private fun isDownloading(id: String): Boolean =
+    remember(id) { derivedStateOf { id in Store.downloads } }.value
+
+@Composable
+private fun DownloadState(id: String) {
+    val progress = remember(id) { derivedStateOf { Store.downloads[id] } }.value
     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
         if (progress == null) CoLoading() else CoCircleProgress(progress)
     }
@@ -140,14 +148,14 @@ private fun PlayState(playing: Boolean) {
 private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
     val sound = Store.soundFor(bird)
     val key = "species-${bird.sci}"
-    val downloading = key in Store.downloads
+    val downloading = isDownloading(key)
     CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound) else Store.downloadSpecies(bird) }, enabled = !downloading) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
             RowText(metaText(listOf(bird.en, bird.sci)))
         }
         when {
-            downloading -> DownloadState(Store.downloads[key])
+            downloading -> DownloadState(key)
             sound != null -> PlayState(Store.previewing == sound.id)
             else -> Box(Modifier.size(48.dp).semantics { stateDescription = "点按下载鸟鸣" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
         }
@@ -157,7 +165,7 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
 /** 音库 / 搜索结果里的一条鸟鸣：点按试听；只能在线播放的可以下载到本机（下载后才进闹钟的抽取池）。 */
 @Composable
 fun SoundRow(sound: BirdSound, position: CoCardPosition, onAdd: ((BirdSound) -> Unit)? = null) {
-    val downloading = sound.id in Store.downloads
+    val downloading = isDownloading(sound.id)
     CoCardRow(position, onClick = { Store.togglePreview(sound) }, enabled = sound.playable) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
@@ -166,7 +174,7 @@ fun SoundRow(sound: BirdSound, position: CoCardPosition, onAdd: ((BirdSound) -> 
         }
         if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
-            downloading -> DownloadState(Store.downloads[sound.id])
+            downloading -> DownloadState(sound.id)
             sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
         }
         PlayState(Store.previewing == sound.id)
@@ -186,11 +194,19 @@ private sealed interface PhotoState {
 @Composable
 private fun DailyBirdCard(bird: BirdName) {
     var attempt by remember(bird.sci) { mutableIntStateOf(0) }
-    val photo by produceState<PhotoState>(PhotoState.Loading, bird.sci, attempt) {
+    val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
+    val height = with(LocalDensity.current) { 190.dp.roundToPx() }
+    val photo by produceState<PhotoState>(PhotoState.Loading, bird.sci, attempt, width to height) {
         value = PhotoState.Loading
         value = withContext(Dispatchers.IO) {
             val (result: PhotoResult, file) = Store.loadPhoto(bird.sci, forceRefresh = attempt > 0)
-            val bitmap = file?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
+            val bitmap = file?.let {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(it.path, options)
+                options.inSampleSize = com.birdalarm.bird_alarm.BirdPhotos.sampleSize(options.outWidth, options.outHeight, width, height)
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeFile(it.path, options)?.asImageBitmap()
+            }
             if (bitmap != null && result.photo != null) PhotoState.Shown(bitmap, result.photo.attribution)
             else {
                 file?.delete()
@@ -231,7 +247,7 @@ private fun DailyBirdCard(bird: BirdName) {
             when {
                 sound != null && sound.playable ->
                     CoButton(if (Store.previewing == sound.id) "暂停" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
-                speciesKey in Store.downloads -> DownloadState(Store.downloads[speciesKey])
+                isDownloading(speciesKey) -> DownloadState(speciesKey)
                 else -> CoButton("下载", { Store.downloadSpecies(bird) }, size = CoButtonSize.Small)
             }
             Spacer(Modifier.width(L.paddingH))
