@@ -12,6 +12,25 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `春季跳时后保护仍在亮灯的日出`() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        val start = LocalDateTime.of(2026, 3, 29, 1, 50)
+        val plan = LightPlan.On(start, 64)
+        assertTrue(plan.isGlowing(start.plusMinutes(75), zone))
+        assertFalse(plan.isGlowing(start.plusMinutes(100), zone))
+    }
+
+    @Test
+    fun `蓝牙只记实际写入的时刻以免误判日出仍在进行`() {
+        val times = listOf(at(28, 6, 0), at(28, 6, 30), at(28, 7, 0), at(29, 6, 0), at(28, 6, 0).plusWeeks(1))
+        val told = lightPlan(times, at(28, 5, 0)).programmedTimes(times)
+        val now = at(28, 6, 41)
+        assertEquals(LightPlan.On(at(28, 7, 0), 1), lightPlan(told.filter { it <= now } + times.filter { it > now }, now))
+        assertEquals(listOf(times[0], times[3]), told)
+        assertTrue(LightPlan.Off.programmedTimes(times).isEmpty())
+    }
+
+    @Test
     fun `取消联动时只匹配仍启用且时间星期完全一致的计划`() {
         val plan = LightPlan.On(LocalDateTime.of(2026, 12, 26, 7, 0), 32)
         val alarm = SunriseAlarm(1, 2, 7, LocalTime.of(7, 0), 32, 15, true)
@@ -88,13 +107,14 @@ class LightClockTest {
     fun `正在亮的那一次留在时刻表里，闹钟响过或删掉都一样`() {
         val alarm = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 10)
         val told = listOf(at(28, 6, 50), at(29, 6, 50))
-        fun times(now: LocalDateTime, alarms: List<BirdAlarm>) = lightTimes(upcomingOccurrences(alarms, now), told, now)
+        fun times(now: LocalDateTime, alarms: List<BirdAlarm>) =
+            lightTimes(upcomingOccurrences(alarms, now), told.map { it.epochMillis() }, now.epochMillis()).map(::millisToLocal)
         assertEquals(listOf(at(28, 6, 50), at(29, 6, 50)), times(at(28, 7, 5), listOf(alarm)).take(2))
         assertEquals(listOf(at(28, 6, 50)), times(at(28, 6, 55), emptyList()))
         // 亮完 40 分钟后不再保留
         assertEquals(at(29, 6, 50), times(at(28, 7, 30), listOf(alarm)).first())
         // 没告诉过灯的，亮灯时刻已过就不补
-        assertEquals(at(29, 6, 50), lightTimes(upcomingOccurrences(listOf(alarm), at(28, 6, 55)), emptyList(), at(28, 6, 55)).first())
+        assertEquals(at(29, 6, 50).epochMillis(), lightTimes(upcomingOccurrences(listOf(alarm), at(28, 6, 55)), emptyList(), at(28, 6, 55).epochMillis()).first())
     }
 
     @Test

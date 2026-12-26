@@ -16,7 +16,9 @@ import java.io.File
  * 下载的在凭据加密存储里，手机重启后还没解锁时读不到（文件被删了也一样），这时只从内置的里抽，
  * 免得退成系统铃声、通知里的鸟名也对不上。
  */
-fun ringablePool(raw: String?, canRead: (String) -> Boolean = { File(it).canRead() }): List<String> =
+fun ringablePool(raw: String?, canRead: (String) -> Boolean = { path ->
+    File(path).run { isFile && length() > 0 && canRead() }
+}): List<String> =
     raw?.split('\n')
         ?.filter { it.isNotBlank() && (!it.startsWith("/") || canRead(it)) }
         ?.takeIf { it.isNotEmpty() }
@@ -108,7 +110,7 @@ object NativeAlarmPlayer {
                 }
             } catch (_: Exception) {
                 try {
-                    val file = File(appContext.cacheDir, assetPath.substringAfterLast('/'))
+                    val file = File(appContext.createDeviceProtectedStorageContext().cacheDir, assetPath.substringAfterLast('/'))
                     appContext.assets.open(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use { input ->
                         file.outputStream().use { output -> input.copyTo(output) }
                     }

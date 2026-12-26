@@ -133,9 +133,9 @@ object Store {
     /** 上次用蓝牙写成功的：绑定 ID 和写进去的设置。 */
     private var lastDirect: Pair<String, LightPlan>? = null
     /** 最近一次告诉 HA 或灯的亮灯时刻。闹钟被关掉、跳过或删除后，靠它知道灯是不是正在亮。 */
-    private var lightTold: List<LocalDateTime>
-        get() = prefs.getString(KEY_LIGHT_TOLD, null).orEmpty().split(",").mapNotNull { it.toLongOrNull()?.let(::millisToLocal) }
-        set(value) = prefs.edit().putString(KEY_LIGHT_TOLD, value.joinToString(",") { it.epochMillis().toString() }).apply()
+    private var lightTold: List<Long>
+        get() = prefs.getString(KEY_LIGHT_TOLD, null).orEmpty().split(",").mapNotNull { it.toLongOrNull() }
+        set(value) = prefs.edit().putString(KEY_LIGHT_TOLD, value.joinToString(",")).apply()
     private var preview: MediaPlayer? = null
 
     fun needsLightSync(context: Context): Boolean {
@@ -163,6 +163,12 @@ object Store {
             ?: listOf(BirdAlarm("${System.currentTimeMillis() * 1000}", LocalTime.of(7, 30), setOf(1, 2, 3, 4, 5), RepeatRule.Weekdays, true, "工作日鸟鸣"))
         library = BirdAlarmAssets.starters + (prefs.getString(KEY_LIBRARY, null)?.let { runCatching { BirdSound.listFromJson(it) }.getOrNull() }.orEmpty())
         ringingAsset = AlarmControl.ringingAsset(app)
+        if (syncOnStart && ringingAsset == null) {
+            val now = System.currentTimeMillis()
+            AlarmControl.adjustTimeZone(app)
+            restoreSnooze(app, now)
+            restoreRegular(app, now)
+        }
         updateSoundPool()
         AlarmControl.saveFadeIn(app, settings.fadeInSeconds)
         scope.launch {
@@ -256,11 +262,12 @@ object Store {
     }
 
     /** 下一次响铃（界面显示用）。 */
-    fun nextRing(now: LocalDateTime = LocalDateTime.now()): LocalDateTime? {
-        val regular = nextEnabledOccurrence(alarms, now, skipped())?.first
+    fun nextRingStatus(): String {
+        val millis = System.currentTimeMillis()
+        val regular = nextEnabledOccurrence(alarms, millisToLocal(millis), skipped(), afterMillis = millis)?.first?.epochMillis()
         val snooze = nativePrefs(app).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
-            .takeIf { it > now.epochMillis() }?.let(::millisToLocal)
-        return listOfNotNull(regular, snooze).minOrNull()
+            .takeIf { it > millis }
+        return nextRingStatus(listOfNotNull(regular, snooze).minOrNull()?.let { Duration.ofMillis(it - millis) })
     }
 
     fun onTimingChanged() { calendarVersion++ }
@@ -277,13 +284,13 @@ object Store {
 
     /** 不是用户改了设置而触发的重排（打开应用、后台复查）。 */
     private suspend fun resync(force: Boolean = false) {
-        syncNow(keepSnooze = true)
+        syncNow()
         pushLight(force)
     }
 
     /** 只等闹钟排好，光闹钟在后面推。 */
     suspend fun syncAfterRestore() {
-        syncNow(keepSnooze = true)
+        syncNow()
         scope.launch { pushLight() }
     }
 
@@ -292,11 +299,10 @@ object Store {
             invalidateLight()
             onTimingChanged()
         }
-        syncNow(keepSnooze = true, refill = true, clockChanged = clockChanged)
+        syncNow(refill = true, clockChanged = clockChanged)
     }
 
     private suspend fun syncNow(
-        keepSnooze: Boolean = false,
         onlyIfChanged: Boolean = false,
         refill: Boolean = false,
         clockChanged: Boolean = false,
@@ -307,19 +313,17 @@ object Store {
         // 响铃中不重排：重排会补发「已守护」通知，没有启用的闹钟时还会把正在进行的这一轮撤掉。响完再排。
         // 直接看引擎的状态：后台复查时没有 Activity 在监听，ringingAsset 不会更新
         val ringing = AlarmControl.ringingAsset(app) != null
-        val snoozing = AlarmControl.snoozePending(app)
-        if (!refill && (ringing || keepSnooze && snoozing)) return@withLock
+        if (!refill && ringing) return@withLock
         // 精确广播到点后可能仍在主线程队列里。后台刷新不得提前消费本轮。
-        if (keepSnooze) {
-            val first = readUpcomingTriggers(app).firstOrNull()
-            if (awaitingDelivery(first, System.currentTimeMillis())) return@withLock
-        }
-        val upcoming = upcomingOccurrences(alarms, LocalDateTime.now(), skipped())
+        val now = System.currentTimeMillis()
+        val first = readUpcomingTriggers(app).firstOrNull()
+        if (awaitingDelivery(first, now)) return@withLock
+        val upcoming = upcomingOccurrences(alarms, millisToLocal(now), skipped(), nowMillis = now)
         if (upcoming.isEmpty()) {
             AlarmControl.cancelRegular(app)
         } else {
             val times = upcoming.associate { (time, alarm) -> time.epochMillis() to alarm.id }
-            val arm = !ringing || clockChanged || readUpcomingTriggers(app).firstOrNull() != times.keys.first()
+            val arm = !ringing || clockChanged || first != times.keys.first()
             AlarmControl.schedule(app, times, arm)
         }
     }
@@ -328,7 +332,7 @@ object Store {
     fun refreshOnResume() {
         if (!initialized || ringingAsset != null) return
         scope.launch {
-            syncNow(keepSnooze = true, onlyIfChanged = true)
+            syncNow(onlyIfChanged = true)
             pushLight()
         }
     }
@@ -420,9 +424,10 @@ object Store {
             LightSync.schedule(app, LIGHT_RETRY)
             return@withLock
         }
-        val now = LocalDateTime.now()
-        val times = lightTimes(upcomingOccurrences(alarms, now, skipped()), lightTold, now)
-        val body = JSONObject().put("linked", linked).put("times", JSONArray(times.map { it.epochMillis() / 1000 })).toString()
+        val millis = System.currentTimeMillis()
+        val now = millisToLocal(millis)
+        val times = lightTimes(upcomingOccurrences(alarms, now, skipped(), nowMillis = millis), lightTold, millis)
+        val body = JSONObject().put("linked", linked).put("times", JSONArray(times.map { it / 1000 })).toString()
         val request = url to body
         if (!force && request == lastLightPush) return@withLock
         lastLightPush = null
@@ -434,7 +439,7 @@ object Store {
             lastLightPush = request
             lastDirect = null
             lightTold = times
-            val next = times.firstOrNull { it.isAfter(now) }
+            val next = times.firstOrNull { it > millis }?.let(::millisToLocal)
             lightStatus = when {
                 next == null -> "$hhmm 已推送，暂无要亮灯的闹钟"
                 else -> "$hhmm 已推送，下次亮灯 ${shortDateTime(next)}"
@@ -449,7 +454,7 @@ object Store {
             lightStatus = if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code"
             LightSync.schedule(app, LIGHT_RETRY)
         } else {
-            val delay = pushDirect(times, LocalDateTime.now(), force, revision)
+            val delay = pushDirect(times, force, revision)
             if (revision == lightRevision) LightSync.schedule(app, delay)
         }
     }
@@ -468,7 +473,7 @@ object Store {
         val bindId = settings.lightBindId
         if (withContext(Dispatchers.IO) { haOnline(uri) } || revision != lightRevision) return
         val now = LocalDateTime.now()
-        if (lightPlan(lightTold + expected.next, now) is LightPlan.Glowing) return
+        if (expected.isGlowing(now) || glowEnd(lightTold, System.currentTimeMillis()) != null) return
         try {
             writeLightPlan(app, bindId, LightPlan.Off, expected) {
                 revision == lightRevision && !expected.isGlowing(LocalDateTime.now())
@@ -481,34 +486,51 @@ object Store {
 
     /** HA 本身是否在线。经隧道访问时 HA 掉线会得到 502、530 这类状态码，所以只认 200。 */
     private fun haOnline(webhook: URI): Boolean = try {
-        Http.get("${webhook.scheme}://${webhook.rawAuthority}/manifest.json", 5_000)
+        Http.get("${webhook.scheme}://${webhook.rawAuthority}/manifest.json", 5_000, followRedirects = false)
         true
     } catch (_: IOException) {
         false
     }
 
+    private fun glowEnd(times: List<Long>, now: Long): Long? =
+        times.filter { now - it in 0 until LIGHT_GLOW_MINUTES * 60_000L }.maxOrNull()?.plus(LIGHT_GLOW_MINUTES * 60_000L)
+
     /** HA 离线时用蓝牙直接设置光闹钟，返回多久之后再复查。 */
-    private suspend fun pushDirect(times: List<LocalDateTime>, now: LocalDateTime, force: Boolean, revision: Long): Duration {
+    private suspend fun pushDirect(instants: List<Long>, force: Boolean, revision: Long): Duration {
+        val millis = System.currentTimeMillis()
+        val now = millisToLocal(millis)
         val hhmm = now.toLocalTime().hhmm()
         val bindId = settings.lightBindId
         if (bindId.isEmpty()) {
             lightStatus = "$hhmm HA 离线，填写光闹钟绑定 ID 后可用蓝牙设置"
             return LIGHT_RECHECK
         }
+        glowEnd(instants, millis)?.let { end ->
+            lightStatus = "$hhmm HA 离线，日出结束后用蓝牙设置"
+            return Duration.ofMillis(end - millis).plusMinutes(1)
+        }
+        val pending = instants.filter { it > millis }
+        val times = pending.map(::millisToLocal)
         val plan = lightPlan(times, now)
         if (plan is LightPlan.Glowing) {
             lightStatus = "$hhmm HA 离线，日出结束后用蓝牙设置"
             return Duration.between(now, plan.until).plusMinutes(1)
         }
         // 这一次亮完就要换成下一次的时刻，不等整点的复查
-        val recheck = if (plan is LightPlan.On) minOf(LIGHT_RECHECK, Duration.between(now, plan.next).plusMinutes(LIGHT_GLOW_MINUTES + 1)) else LIGHT_RECHECK
+        val programmed = plan.programmedTimes(times).toSet()
+        val written = pending.filter { millisToLocal(it) in programmed }
+        fun recheck(): Duration {
+            val next = written.minOrNull() ?: return LIGHT_RECHECK
+            val delay = Duration.ofMillis(next - System.currentTimeMillis()).plusMinutes(LIGHT_GLOW_MINUTES + 1)
+            return delay.coerceIn(Duration.ofSeconds(1), LIGHT_RECHECK)
+        }
         // 定时复查一定连上灯核对：HA 可能短暂上线过，用旧的时刻改了灯
-        if (!force && lastDirect == bindId to plan) return recheck
+        if (!force && lastDirect == bindId to plan) return recheck()
         lastDirect = null
         val previous = savedDirect()
         if (plan == LightPlan.Off && previous == null) {
             lightStatus = "$hhmm HA 离线，暂无本机写入的日出计划"
-            return recheck
+            return recheck()
         }
         lightStatus = "HA 离线，正在用蓝牙设置光闹钟…"
         val endpoint = settings.lightWebhook
@@ -525,7 +547,7 @@ object Store {
             if (!changed && plan == LightPlan.Off && revision == lightRevision) {
                 lightStatus = "$hhmm 灯上的设置已改变，已保留当前设置"
                 lightTold = emptyList()
-                return recheck
+                return recheck()
             }
         } catch (e: LightClockException) {
             if (lightRevision != revision) return LIGHT_RETRY
@@ -534,9 +556,9 @@ object Store {
         }
         if (lightRevision != revision) return LIGHT_RETRY
         lastDirect = bindId to plan
-        lightTold = times
+        lightTold = written
         lightStatus = if (plan is LightPlan.On) "$hhmm HA 离线，已用蓝牙设置，下次亮灯 ${shortDateTime(plan.next)}" else "$hhmm HA 离线，已用蓝牙关闭日出唤醒"
-        return recheck
+        return recheck()
     }
 
     // ─────────────────────────── 响铃 ───────────────────────────

@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
@@ -66,7 +67,6 @@ import com.birdalarm.bird_alarm.BirdAlarm
 import com.birdalarm.bird_alarm.RepeatRule
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.hhmm
-import com.birdalarm.bird_alarm.nextRingStatus
 import com.birdalarm.bird_alarm.repeatText
 import com.birdalarm.bird_alarm.weekdayShort
 import com.birdalarm.bird_alarm.weekdaysText
@@ -86,7 +86,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
     val now by rememberMinuteClock()
     // 按响铃时间排；时间相同按 id（创建先后）
     val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
-    val status = remember(now, Store.alarms, Store.calendarVersion) { nextRingStatus(now, Store.nextRing(now)) }
+    val status = remember(now, Store.alarms, Store.calendarVersion) { Store.nextRingStatus() }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") { StatusLine(status) }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
@@ -120,7 +120,13 @@ private fun AlarmCard(alarm: BirdAlarm, onEdit: (BirdAlarm) -> Unit) {
                 RowText(metaText(meta), maxLines = 1)
             }
             Spacer(Modifier.size(L.switchGap))
-            CoSwitch(alarm.enabled, { Store.setEnabled(alarm.id, it) })
+            CoSwitch(alarm.enabled, { Store.setEnabled(alarm.id, it) }, Modifier.semantics {
+                contentDescription = "${alarm.time.hhmm()} ${alarm.label} 闹钟"
+                onClick(if (alarm.enabled) "关闭闹钟" else "启用闹钟") {
+                    Store.setEnabled(alarm.id, !alarm.enabled)
+                    true
+                }
+            })
         }
         // 锚点放在卡片内侧右下：锚在整张卡上时菜单会贴到屏幕边缘外
         Box(Modifier.align(Alignment.BottomEnd).padding(end = L.cardMarginH + L.paddingH)) {
@@ -229,9 +235,9 @@ private fun TimeWheel(title: String?, hour: Int, minute: Int, onHour: (Int) -> U
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         title?.let { CoText(it, style = CoTokens.Type.bodyS, color = CoTokens.Color.label2.current) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            CoNumberPicker(hour, onHour, 0..23, wrap = true, format = { "%02d".format(it) })
+            CoNumberPicker(hour, onHour, 0..23, wrap = true, format = { "%02d".format(it) }, semanticLabel = title.orEmpty() + "小时")
             CoText(":", style = CoTokens.Type.headlineM)
-            CoNumberPicker(minute, onMinute, 0..59, wrap = true, format = { "%02d".format(it) })
+            CoNumberPicker(minute, onMinute, 0..59, wrap = true, format = { "%02d".format(it) }, semanticLabel = title.orEmpty() + "分钟")
         }
     }
 }
