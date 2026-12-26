@@ -77,6 +77,7 @@ object Store {
     private const val KEY_WEBHOOK = "bird_alarm_light_webhook"
     const val KEY_UNLINK = "bird_alarm_light_pending_endpoints"
     const val KEY_UNLINK_RETRY = "bird_alarm_light_unlink_retry_until"
+    const val KEY_DIRECT = "bird_alarm_direct_plan"
     private const val KEY_BIND_ID = "bird_alarm_light_bind_id"
     private val LIGHT_RECHECK = Duration.ofHours(1)
     private const val KEY_LIGHT_TOLD = "bird_alarm_light_told"
@@ -112,6 +113,8 @@ object Store {
         private set
     /** 本轮正在响的鸟鸣（原生 prefs 的 ringing_asset）。响铃页只看它：原生停了，页面就收起。 */
     var ringingAsset by mutableStateOf<String?>(null)
+        private set
+    var activeAlarmId by mutableStateOf<String?>(null)
         private set
     /** 课表或节假日数据变了就加一，界面据此重算「距离下次响铃」。 */
     var calendarVersion by mutableIntStateOf(0)
@@ -160,6 +163,7 @@ object Store {
             ?: listOf(BirdAlarm("${System.currentTimeMillis() * 1000}", LocalTime.of(7, 30), setOf(1, 2, 3, 4, 5), RepeatRule.Weekdays, true, "工作日鸟鸣"))
         library = BirdAlarmAssets.starters + (prefs.getString(KEY_LIBRARY, null)?.let { runCatching { BirdSound.listFromJson(it) }.getOrNull() }.orEmpty())
         ringingAsset = AlarmControl.ringingAsset(app)
+        updateSoundPool()
         AlarmControl.saveFadeIn(app, settings.fadeInSeconds)
         scope.launch {
             withContext(Dispatchers.IO) { ChinaHolidayData.loadCache(kv) }
@@ -283,26 +287,40 @@ object Store {
         scope.launch { pushLight() }
     }
 
-    /** [keepSnooze]：有贪睡在等就不排。没有启用的闹钟时重排会把贪睡一起撤掉。 */
-    private suspend fun syncNow(keepSnooze: Boolean = false, onlyIfChanged: Boolean = false) = syncLock.withLock {
+    suspend fun refreshRegularQueue(clockChanged: Boolean) {
+        if (clockChanged) {
+            invalidateLight()
+            onTimingChanged()
+        }
+        syncNow(keepSnooze = true, refill = true, clockChanged = clockChanged)
+    }
+
+    private suspend fun syncNow(
+        keepSnooze: Boolean = false,
+        onlyIfChanged: Boolean = false,
+        refill: Boolean = false,
+        clockChanged: Boolean = false,
+    ) = syncLock.withLock {
         calendarReady.await()
         if (!refreshSchedule() && onlyIfChanged) return@withLock
         // 下面这些判断要放在最后一个挂起点之后：等课表的时候可能刚好响铃、贪睡。
         // 响铃中不重排：重排会补发「已守护」通知，没有启用的闹钟时还会把正在进行的这一轮撤掉。响完再排。
         // 直接看引擎的状态：后台复查时没有 Activity 在监听，ringingAsset 不会更新
-        if (AlarmControl.ringingAsset(app) != null || (keepSnooze && AlarmControl.snoozePending(app))) return@withLock
+        val ringing = AlarmControl.ringingAsset(app) != null
+        val snoozing = AlarmControl.snoozePending(app)
+        if (!refill && (ringing || keepSnooze && snoozing)) return@withLock
         // 精确广播到点后可能仍在主线程队列里。后台刷新不得提前消费本轮。
         if (keepSnooze) {
             val first = readUpcomingTriggers(app).firstOrNull()
-            if (first != null && System.currentTimeMillis() - first in 0L..60_000L) return@withLock
+            if (awaitingDelivery(first, System.currentTimeMillis())) return@withLock
         }
         val upcoming = upcomingOccurrences(alarms, LocalDateTime.now(), skipped())
         if (upcoming.isEmpty()) {
-            AlarmControl.cancel(app)
+            AlarmControl.cancelRegular(app)
         } else {
-            // 能离线播放的鸟鸣（内置 + 下载 / 导入到本机的）都进响铃的随机抽取池
-            val pool = library.mapNotNull { s -> s.nativeRef?.let { it to s.cnName } }
-            AlarmControl.schedule(app, upcoming.associate { (time, alarm) -> time.epochMillis() to alarm.id }, pool)
+            val times = upcoming.associate { (time, alarm) -> time.epochMillis() to alarm.id }
+            val arm = !ringing || clockChanged || readUpcomingTriggers(app).firstOrNull() != times.keys.first()
+            AlarmControl.schedule(app, times, arm)
         }
     }
 
@@ -363,6 +381,7 @@ object Store {
             if (old !in pendingUnlinks || old == settings.lightWebhook && settings.lightSync) continue
             if (postLight(old, stop) == 200) {
                 prefs.edit().putStringSet(KEY_UNLINK, pendingUnlinks - old).apply()
+                if (!settings.lightSync && old == settings.lightWebhook) prefs.edit().remove(KEY_DIRECT).apply()
                 lastLightPush = null
             } else {
                 toast("未能通知原来的 HA 停止联动，旧计划可能仍会亮灯")
@@ -382,7 +401,12 @@ object Store {
         val url = settings.lightWebhook
         val revision = lightRevision
         val uri = lightEndpoint(url)
-        if (!linked) lightTold = emptyList()
+        if (!linked && uri != null && url in pendingUnlinks && prefs.contains(KEY_DIRECT)) {
+            LightSync.schedule(app, LIGHT_RETRY)
+            cancelDirectIfOffline(uri, revision)
+            if (revision != lightRevision) return@withLock
+        }
+        if (!linked && !prefs.contains(KEY_DIRECT)) lightTold = emptyList()
         if (!linked || uri == null) {
             if (shouldRetryUnlink(prefs)) LightSync.schedule(app, LIGHT_RETRY) else LightSync.cancel(app)
         }
@@ -406,6 +430,7 @@ object Store {
         if (revision != lightRevision) return@withLock
         val hhmm = LocalTime.now().hhmm()
         if (code == 200) {
+            prefs.edit().remove(KEY_DIRECT).apply()
             lastLightPush = request
             lastDirect = null
             lightTold = times
@@ -426,6 +451,31 @@ object Store {
         } else {
             val delay = pushDirect(times, LocalDateTime.now(), force, revision)
             if (revision == lightRevision) LightSync.schedule(app, delay)
+        }
+    }
+
+    private fun savedDirect(): LightPlan.On? {
+        val saved = JSONObject(prefs.getString(KEY_DIRECT, null) ?: return null)
+        if (saved.getString("device") != directDeviceKey(settings.lightBindId, settings.lightWebhook)) return null
+        return LightPlan.On(LocalDateTime.parse(saved.getString("next")), saved.getInt("days"))
+    }
+
+    private fun directDeviceKey(bindId: String, endpoint: String): String =
+        java.util.UUID.nameUUIDFromBytes("$bindId\n$endpoint".toByteArray()).toString()
+
+    private suspend fun cancelDirectIfOffline(uri: URI, revision: Long) {
+        val expected = savedDirect() ?: return
+        val bindId = settings.lightBindId
+        if (withContext(Dispatchers.IO) { haOnline(uri) } || revision != lightRevision) return
+        val now = LocalDateTime.now()
+        if (lightPlan(lightTold + expected.next, now) is LightPlan.Glowing) return
+        try {
+            writeLightPlan(app, bindId, LightPlan.Off, expected) {
+                revision == lightRevision && !expected.isGlowing(LocalDateTime.now())
+            }
+            if (revision == lightRevision) prefs.edit().remove(KEY_DIRECT).apply()
+        } catch (e: LightClockException) {
+            if (revision == lightRevision) toast("未能关闭光闹钟：${e.message}")
         }
     }
 
@@ -455,9 +505,28 @@ object Store {
         // 定时复查一定连上灯核对：HA 可能短暂上线过，用旧的时刻改了灯
         if (!force && lastDirect == bindId to plan) return recheck
         lastDirect = null
+        val previous = savedDirect()
+        if (plan == LightPlan.Off && previous == null) {
+            lightStatus = "$hhmm HA 离线，暂无本机写入的日出计划"
+            return recheck
+        }
         lightStatus = "HA 离线，正在用蓝牙设置光闹钟…"
+        val endpoint = settings.lightWebhook
         try {
-            writeLightPlan(app, bindId, plan) { lightRevision == revision }
+            val changed = writeLightPlan(app, bindId, plan, previous.takeIf { plan == LightPlan.Off }) {
+                val current = LocalDateTime.now()
+                lightRevision == revision && previous?.isGlowing(current) != true && lightPlan(times, current) == plan
+            }
+            val owned = changed || plan is LightPlan.On && previous != null &&
+                previous.next.toLocalTime() == plan.next.toLocalTime() && previous.weekdays == plan.weekdays
+            val record = if (plan is LightPlan.On && owned) JSONObject()
+                .put("device", directDeviceKey(bindId, endpoint)).put("next", plan.next.toString()).put("days", plan.weekdays).toString() else null
+            prefs.edit().putString(KEY_DIRECT, record).apply()
+            if (!changed && plan == LightPlan.Off && revision == lightRevision) {
+                lightStatus = "$hhmm 灯上的设置已改变，已保留当前设置"
+                lightTold = emptyList()
+                return recheck
+            }
         } catch (e: LightClockException) {
             if (lightRevision != revision) return LIGHT_RETRY
             lightStatus = "$hhmm HA 离线，蓝牙设置失败：${e.message}，稍后自动重试"
@@ -474,6 +543,7 @@ object Store {
 
     /** MainActivity 监听原生 prefs 的 ringing_asset 后调这里。一轮响铃结束（关闭 / 通知里关掉）后重排。 */
     fun onRinging(asset: String?) {
+        activeAlarmId = nativePrefs(app).getString(AlarmControl.ACTIVE_ID, null)
         val wasRinging = ringingAsset != null
         ringingAsset = asset
         if (asset != null) {
@@ -527,7 +597,7 @@ object Store {
         prefs.edit().putString(KEY_API, key.trim()).apply()
     }
 
-    private fun invalidateLight() {
+    fun invalidateLight() {
         lightRevision++
         lastLightPush = null
         lastDirect = null
@@ -579,10 +649,24 @@ object Store {
         return catalog.asSequence().filter { it.matches(q) }.take(30).toList()
     }
 
-    fun soundFor(bird: BirdName): BirdSound? = library.firstOrNull { it.sciName == bird.sci }
+    private val bySpecies by androidx.compose.runtime.derivedStateOf {
+        buildMap<String, BirdSound> {
+            for (sound in library) {
+                if (sound.sciName.isBlank() || !sound.playable) continue
+                val current = get(sound.sciName)
+                if (current == null || current.nativeRef == null && sound.nativeRef != null) put(sound.sciName, sound)
+            }
+        }
+    }
+
+    fun soundFor(bird: BirdName): BirdSound? = bySpecies[bird.sci]
 
     private fun persistLibrary() {
         prefs.edit().putString(KEY_LIBRARY, BirdSound.listToJson(library.filterNot { it.builtIn })).apply()
+        updateSoundPool()
+    }
+
+    private fun updateSoundPool() {
         AlarmControl.saveSoundPool(app, library.mapNotNull { s -> s.nativeRef?.let { it to s.cnName } })
     }
 

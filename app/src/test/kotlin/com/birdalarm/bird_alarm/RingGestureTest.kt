@@ -11,6 +11,16 @@ import org.junit.Test
 /** 锁屏响铃页的盲操手势：上滑关闭 / 下滑贪睡，小幅滑动不算数；三种震法必须能闭眼分辨。 */
 class RingGestureTest {
     @Test
+    fun `越线后以提示为准，反向收回不触发另一动作`() {
+        assertEquals(Swipe.Snooze, swipeOutcome(130f, -1000f))
+        assertEquals(Swipe.Dismiss, swipeOutcome(-130f, 1000f))
+        assertEquals(Swipe.None, swipeOutcome(50f, -1000f))
+        assertEquals(Swipe.None, swipeOutcome(-50f, 1000f))
+        assertEquals(Swipe.None, swipeOutcome(-30f, -1100f, crossedDuringDrag = true))
+        assertEquals(Swipe.None, swipeOutcome(30f, 1100f, crossedDuringDrag = true))
+    }
+
+    @Test
     fun `上滑关闭，下滑贪睡`() {
         assertEquals(Swipe.Dismiss, swipeOutcome(-200f, 0f))
         assertEquals(Swipe.Snooze, swipeOutcome(200f, 0f))

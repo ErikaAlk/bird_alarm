@@ -150,7 +150,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         )
         SettingsSheet.ApiKey -> TextSheet(
             title = "xeno-canto API Key", initial = s.xenoApiKey, label = "API Key", secret = true,
-            footer = "在 xeno-canto.org 注册后，个人页面里有免费的 Key。不填也能搜索，但请求次数有限",
+            footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
             onSave = Store::setApiKey, onDismiss = { sheet = null },
         )
         null -> Unit

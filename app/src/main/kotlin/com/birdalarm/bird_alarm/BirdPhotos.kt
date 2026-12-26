@@ -18,7 +18,7 @@ data class PhotoResult(val status: PhotoStatus, val photo: BirdPhoto? = null)
  * 只取 CC 授权的照片（iNaturalist 票数最高的往往是 All rights reserved）；图片自己下到本地再显示（能设超时、能缓存）。
  */
 object BirdPhotos {
-    private const val PREFIX = "bird_photo_"
+    private const val PREFIX = "bird_photo_v2_"
     private const val CC_LICENSES = "cc0,cc-by,cc-by-nc,cc-by-sa,cc-by-nc-sa,cc-by-nd,cc-by-nc-nd"
     // 「确实没有」也别记一辈子：物种照片会陆续被人补上
     private const val NEGATIVE_TTL_MILLIS = 7 * 24 * 60 * 60 * 1000L
@@ -33,7 +33,7 @@ object BirdPhotos {
     ): PhotoResult {
         if (sci.isEmpty()) return PhotoResult(PhotoStatus.None)
         val key = PREFIX + sci
-        if (forceRefresh) cache.remove(key) else readCache(cache.getString(key), now)?.let { return it }
+        if (!forceRefresh) readCache(cache.getString(key), now)?.let { return it }
 
         val inat = tryParse { parseINaturalist(fetch(iNaturalistUrl(sci))) }
         var photo = inat.photo
@@ -90,19 +90,21 @@ object BirdPhotos {
         val results = JSONObject(body).optJSONArray("results") ?: return PhotoResult(PhotoStatus.Failed)
         for (i in 0 until results.length()) {
             val observation = results.getJSONObject(i)
-            val photo = observation.optJSONArray("photos")?.optJSONObject(0) ?: continue
-            val rawUrl = photo.optStringOrNull("url").orEmpty()
-            val license = photo.optStringOrNull("license_code").orEmpty().trim()
-            // 没有许可证 = 保留所有权利，跳过（photo_license 已经筛过一道，这里再兜一层）
-            if (rawUrl.isEmpty() || license.lowercase() !in CC_LICENSES.split(',')) continue
+            val photos = observation.optJSONArray("photos") ?: continue
             val user = observation.optJSONObject("user")
             val author = user?.optStringOrNull("name")?.trim().takeUnless { it.isNullOrEmpty() }
                 ?: user?.optStringOrNull("login")?.trim().orEmpty()
-            return PhotoResult(
-                PhotoStatus.Found,
-                // 接口给的是 square（75px）缩略图，换成 medium（约 500px）
-                BirdPhoto(rawUrl.replace("square.", "medium."), listOf("iNaturalist", author, license.uppercase()).filter { it.isNotEmpty() }.joinToString(" · ")),
-            )
+            for (index in 0 until photos.length()) {
+                val photo = photos.optJSONObject(index) ?: continue
+                val url = photo.optStringOrNull("url")?.takeIf { it.isNotBlank() } ?: continue
+                val license = photo.optStringOrNull("license_code")?.trim()?.lowercase() ?: continue
+                if (license !in allowedLicenses) continue
+                val credit = photo.optStringOrNull("attribution")?.trim().orEmpty().ifBlank {
+                    if (author.isBlank() && license != "cc0") continue
+                    listOf(author, license.uppercase()).filter { it.isNotBlank() }.joinToString(" · ")
+                }
+                return PhotoResult(PhotoStatus.Found, BirdPhoto(url.replace("square.", "medium."), "iNaturalist · $credit"))
+            }
         }
         return PhotoResult(PhotoStatus.None)
     }
@@ -119,26 +121,28 @@ object BirdPhotos {
             val meta = info.optJSONObject("extmetadata")
             val author = plainText(meta?.optJSONObject("Artist")?.optString("value").orEmpty())
             val license = plainText(meta?.optJSONObject("LicenseShortName")?.optString("value").orEmpty())
-            if (license.isBlank()) continue
+            if (license.isBlank() || author.isBlank()) continue
             return PhotoResult(PhotoStatus.Found, BirdPhoto(url, listOf("Wikimedia Commons", author, license).filter { it.isNotEmpty() }.joinToString(" · ")))
         }
         return PhotoResult(PhotoStatus.None)
     }
 
-    // Commons 的 Artist 字段是一段 HTML（常带链接），扒成纯文本；太长会把卡片撑爆，截断
+    private val allowedLicenses = CC_LICENSES.split(',').toSet()
+
+    // 保留完整署名。
     private fun plainText(html: String): String {
         val text = html.replace(Regex("<[^>]*>"), " ")
             .replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'")
             .replace(Regex("\\s+"), " ").trim()
-        return if (text.length > 40) text.take(40) + "…" else text
+        return text
     }
 
     /**
-     * 把图片下到本地（一个物种一个文件）。自己下而不是直接加载网络图：能设超时、失败能明确报出来，
+     * 图片按学名和来源地址缓存，换图后不会把新署名配到旧照片上。
      * 下过的图之后秒出、离线也有。失败返回 null。
      */
     fun imageFile(dir: File, sci: String, photo: BirdPhoto, forceRefresh: Boolean = false): File? = try {
-        val file = File(dir, sci.replace(Regex("[^a-zA-Z0-9_.-]+"), "_") + ".img")
+        val file = File(dir, java.util.UUID.nameUUIDFromBytes("$sci\n${photo.url}".toByteArray()).toString() + ".img")
         if (forceRefresh || file.length() == 0L) Http.download(photo.url, file)
         file.takeIf { it.exists() && it.length() > 0 }
     } catch (_: Exception) {

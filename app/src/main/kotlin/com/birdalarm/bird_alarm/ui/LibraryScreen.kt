@@ -149,7 +149,7 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
         when {
             downloading -> DownloadState(Store.downloads[key])
             sound != null -> PlayState(Store.previewing == sound.id)
-            else -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
+            else -> Box(Modifier.size(48.dp).semantics { stateDescription = "点按下载鸟鸣" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
         }
     }
 }
@@ -238,7 +238,7 @@ private fun DailyBirdCard(bird: BirdName) {
             // 照片署名：CC 许可证要求标出作者与协议，别省
             BasicText(
                 (photo as? PhotoState.Shown)?.attribution.orEmpty(),
-                Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Modifier.weight(1f),
                 style = CoTokens.Type.caption.toTextStyle().copy(color = CoTokens.Color.label2.current, textAlign = TextAlign.End),
             )
         }
@@ -248,7 +248,7 @@ private fun DailyBirdCard(bird: BirdName) {
 /** xeno-canto 高级查询：按 xeno-canto 的查询语法搜录音，试听、加进音库或下载到本机。 */
 @Composable
 fun XenoScreen(onBack: () -> Unit) {
-    val library = Store.library
+    val library = remember(Store.library) { Store.library.associateBy { it.id } }
     BirdPage("xeno-canto", onBack = onBack) {
         item(key = "query") {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
@@ -271,7 +271,7 @@ fun XenoScreen(onBack: () -> Unit) {
         if (results.isNotEmpty()) {
             item(key = "resultsTitle") { CoCategoryTitle("搜索结果") }
             itemsIndexed(results, key = { _, s -> "xc:" + s.id }) { i, sound ->
-                val saved = library.firstOrNull { it.id == "${sound.id}-local" } ?: library.firstOrNull { it.id == sound.id }
+                val saved = library["${sound.id}-local"] ?: library[sound.id]
                 SoundRow(saved ?: sound, positionOf(i, results.size), onAdd = if (saved == null) Store::addSound else null)
             }
             item(key = "resultsFooter") { Footer("加进音库的录音可以在线试听，下载到本机后才会在闹钟里响") }

@@ -9,7 +9,13 @@ const val LIGHT_GLOW_MINUTES = 40L
 /** 灯里只有一个“日出唤醒”（一个时刻加星期），这是它现在该有的样子。 */
 sealed interface LightPlan {
     /** 在 [next] 的时刻亮，[weekdays] 是星期掩码：bit0 = 周一 … bit6 = 周日。 */
-    data class On(val next: LocalDateTime, val weekdays: Int) : LightPlan
+    data class On(val next: LocalDateTime, val weekdays: Int) : LightPlan {
+        fun isGlowing(now: LocalDateTime): Boolean {
+            val latest = now.toLocalDate().atTime(next.toLocalTime()).let { if (it > now) it.minusDays(1) else it }
+            return latest >= next && latest > now.minusMinutes(LIGHT_GLOW_MINUTES) &&
+                weekdays and (1 shl (latest.dayOfWeek.value - 1)) != 0
+        }
+    }
     data object Off : LightPlan
 
     /** 正在亮，[until] 之后才能改。 */
@@ -44,6 +50,12 @@ data class SunriseAlarm(
         LightPlan.Off -> copy(enabled = false)
         is LightPlan.Glowing -> this
     }
+
+    fun matches(plan: LightPlan.On): Boolean =
+        enabled && time == plan.next.toLocalTime() && weekdays == plan.weekdays
+
+    fun isGlowing(now: LocalDateTime): Boolean =
+        enabled && LightPlan.On(now.toLocalDate().minusDays(1).atTime(time), weekdays).isGlowing(now)
 
     fun encode(): IntArray {
         // 12 点按小程序的换算：上午 12 = 12:xx，下午 12 = 00:xx
@@ -115,8 +127,12 @@ object LightProtocol {
 
     fun writeSunrise(alarm: SunriseAlarm): ByteArray = frame(0xA4, *alarm.encode())
 
-    fun sunriseFrom(frame: Frame): SunriseAlarm? =
-        if (frame.cmd == REPLY_READ_ALARM && frame.data.size >= 10 && frame.data[0] == SUNRISE_SCENE) SunriseAlarm.decode(frame.data.subList(1, 10)) else null
+    fun sunriseFrom(frame: Frame): SunriseAlarm? {
+        val data = frame.data
+        if (frame.cmd != REPLY_READ_ALARM || data.size < 10 || data[0] != SUNRISE_SCENE) return null
+        if (data[4] !in 0..1 || data[6] !in 1..12 || data[7] !in 0..59) return null
+        return SunriseAlarm.decode(data.subList(1, 10))
+    }
 
     /** 广播里的绑定 ID，写成 12 位十六进制。 */
     fun advertisedBindId(manufacturerData: ByteArray?): String? =

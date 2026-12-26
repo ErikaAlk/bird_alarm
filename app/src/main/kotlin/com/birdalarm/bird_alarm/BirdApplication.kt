@@ -20,7 +20,7 @@ class BirdApplication : Application() {
     private fun installBackup(context: Context) {
         CloudBackup.install(context, object : BackupHooks {
             override fun includePreference(name: String, key: String) =
-                name != "bird_alarm_native" && key != Store.KEY_UNLINK && key != Store.KEY_UNLINK_RETRY
+                name != "bird_alarm_native" && key != Store.KEY_UNLINK && key != Store.KEY_UNLINK_RETRY && key != Store.KEY_DIRECT
 
             override fun afterFilesRestored(context: Context) {
                 val prefs = context.getSharedPreferences("bird_alarm_app", MODE_PRIVATE)

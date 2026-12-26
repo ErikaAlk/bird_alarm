@@ -30,7 +30,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 return
             }
             ACTION_CANCEL_UPCOMING -> {
-                if (snooze) cancelSnooze(context) else cancelUpcoming(context, at)
+                if (snooze) cancelSnooze(context) else {
+                    cancelUpcoming(context, at)
+                    if (readUpcomingTriggers(context).size <= 3) refreshQueue(context)
+                }
                 return
             }
             null -> Unit
@@ -86,6 +89,7 @@ class AlarmReceiver : BroadcastReceiver() {
         // （含响铃前倒计时，可提前关）。这样即便用户从通知关掉、或 App 在后台没机会同步，相近的
         // 下一个闹钟也不会漏排。精确闹钟不会提前触发，故 now 已 >= 本次时刻，filter{ it > now } 会排掉本次。
         armNextUpcoming(context, now)
+        if (!snooze && readUpcomingTriggers(context).size <= 3) refreshQueue(context)
     }
 
     private fun cancelThisAlarmRound(context: Context) {
@@ -184,6 +188,7 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmControl.skip(context, skipTriggerAt)
             armNextUpcoming(context, skipTriggerAt)
             if (context.getSystemService(android.os.UserManager::class.java).isUserUnlocked && Store.needsLightSync(context)) {
+                Store.invalidateLight()
                 LightSync.schedule(context, java.time.Duration.ofSeconds(1))
             }
         }

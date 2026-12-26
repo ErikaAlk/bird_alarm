@@ -3,12 +3,38 @@ package com.birdalarm.bird_alarm
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
+    @Test
+    fun `取消联动时只匹配仍启用且时间星期完全一致的计划`() {
+        val plan = LightPlan.On(LocalDateTime.of(2026, 12, 26, 7, 0), 32)
+        val alarm = SunriseAlarm(1, 2, 7, LocalTime.of(7, 0), 32, 15, true)
+        assertTrue(alarm.matches(plan))
+        assertFalse(alarm.copy(enabled = false).matches(plan))
+        assertFalse(alarm.copy(weekdays = 64).matches(plan))
+        assertFalse(alarm.copy(time = LocalTime.NOON).matches(plan))
+        assertFalse(plan.isGlowing(plan.next.minusSeconds(1)))
+        assertTrue(plan.isGlowing(plan.next))
+        assertTrue(plan.isGlowing(plan.next.plusWeeks(1).plusMinutes(39)))
+        assertFalse(plan.isGlowing(plan.next.plusMinutes(40)))
+        assertFalse(plan.isGlowing(plan.next.plusDays(1)))
+        assertTrue(alarm.isGlowing(plan.next.plusMinutes(5)))
+        assertFalse(alarm.copy(enabled = false).isGlowing(plan.next.plusMinutes(5)))
+        assertTrue(alarm.copy(time = LocalTime.of(23, 55)).isGlowing(plan.next.plusDays(1).toLocalDate().atStartOfDay()))
+    }
+
+    @Test
+    fun `拒绝时间字段非法的日出应答`() {
+        val frame = LightProtocol.Frame(LightProtocol.REPLY_READ_ALARM, listOf(1, 0, 0, 5, 0, 1, 7, 60, 30, 1))
+        org.junit.Assert.assertNull(LightProtocol.sunriseFrom(frame))
+    }
+
     private fun hex(text: String) = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     // 2026-09-28 是周一
