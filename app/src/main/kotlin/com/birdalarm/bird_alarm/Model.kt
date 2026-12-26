@@ -155,21 +155,25 @@ fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null els
 /**
  * 某个闹钟在 (from, from+366 天) 内的下一次响铃；找不到返回 null。
  * 窗口取一年：「节假日」这类规则相邻两次可能隔好几天（旧的 8 天窗口会让闹钟被静默取消）。
- * [skip] 是被「倒计时通知 → 关闭闹钟」跳过的那一次，跳过它看下一次。
+ * [skip] 包含从倒计时通知提前关闭的所有时刻。
  */
-fun BirdAlarm.nextOccurrence(from: LocalDateTime, skip: LocalDateTime? = null): LocalDateTime? {
+fun BirdAlarm.nextOccurrence(from: LocalDateTime, skip: Set<LocalDateTime> = emptySet()): LocalDateTime? {
     for (offset in 0L until 366L) {
         val day = from.toLocalDate().plusDays(offset)
         val at = day.atTime(timeOn(day) ?: continue)
-        if (!at.isAfter(from) || at == skip) continue
+        if (!at.isAfter(from) || at in skip) continue
         return at
     }
     return null
 }
 
+/** 同一时刻的两路广播只消费一次，迟到的通知动作不能操作新一轮闹钟。 */
+fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
+    at > 0 && at == expected && (if (countdown) at > now else at <= now)
+
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */
-fun nextEnabledOccurrence(alarms: List<BirdAlarm>, after: LocalDateTime, skip: LocalDateTime? = null): Pair<LocalDateTime, BirdAlarm>? =
-    alarms.filter { it.enabled }
+fun nextEnabledOccurrence(alarms: List<BirdAlarm>, after: LocalDateTime, skip: Set<LocalDateTime> = emptySet()): Pair<LocalDateTime, BirdAlarm>? =
+    alarms.asSequence().filter { it.enabled }
         .mapNotNull { a -> a.nextOccurrence(after, skip)?.let { it to a } }
         .minByOrNull { it.first }
 
@@ -177,7 +181,7 @@ fun nextEnabledOccurrence(alarms: List<BirdAlarm>, after: LocalDateTime, skip: L
  * 接下来若干次（跨所有启用的闹钟）的响铃，升序。下发给原生：每次响铃后 / 在通知里关掉后，
  * 原生据此续排下一次，不用打开 App；光闹钟也按它推亮灯时刻。
  */
-fun upcomingOccurrences(alarms: List<BirdAlarm>, now: LocalDateTime, skip: LocalDateTime? = null, count: Int = 8): List<Pair<LocalDateTime, BirdAlarm>> {
+fun upcomingOccurrences(alarms: List<BirdAlarm>, now: LocalDateTime, skip: Set<LocalDateTime> = emptySet(), count: Int = 8): List<Pair<LocalDateTime, BirdAlarm>> {
     val result = ArrayList<Pair<LocalDateTime, BirdAlarm>>()
     var cursor = now
     repeat(count) {
@@ -202,6 +206,13 @@ fun lastOccurrence(alarms: List<BirdAlarm>, now: LocalDateTime): BirdAlarm? =
 /** 每次响铃对应的光闹钟开始亮的时刻：响铃时间减去该闹钟的提前量，去重、升序。 */
 fun lightStartTimes(occurrences: List<Pair<LocalDateTime, BirdAlarm>>): List<LocalDateTime> =
     occurrences.map { (at, alarm) -> at.minusMinutes(alarm.lightLeadMinutes.toLong()) }.distinct().sorted()
+
+/**
+ * 推给光闹钟的亮灯时刻：还没到的几次，外加正在亮的那一次。正在亮的从 [told]（上次告诉灯的时刻）里找，
+ * 闹钟响过、被跳过或删掉之后也认得出来。少了它，HA 会立刻把灯改成下一次的时间、打断日出。
+ */
+fun lightTimes(upcoming: List<Pair<LocalDateTime, BirdAlarm>>, told: List<LocalDateTime>, now: LocalDateTime): List<LocalDateTime> =
+    told.filter { !it.isAfter(now) && it.isAfter(now.minusMinutes(LIGHT_GLOW_MINUTES)) } + lightStartTimes(upcoming).filter { it.isAfter(now) }
 
 /** 「7 小时 3 分钟」这样的剩余时间；没有下一次或已过返回 null。只在 App 内显示，不进常驻通知。 */
 fun countdownText(now: LocalDateTime, target: LocalDateTime?): String? {

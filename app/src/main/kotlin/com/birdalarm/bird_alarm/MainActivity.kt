@@ -31,9 +31,11 @@ class MainActivity : ComponentActivity() {
     // SharedPreferences 只弱引用监听器，所以放在字段里
     private val ringingListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == null || key == "ringing_asset") Store.onRinging(prefs.getString("ringing_asset", null))
+        if (key == AlarmControl.SKIPPED || key == AlarmSoundService.SNOOZE_UNTIL) Store.onTimingChanged()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        (application as BirdApplication).initializeBackup()
         val launchedByAlarm = intent?.getBooleanExtra("launch_alarm", false) == true || AlarmControl.hasPendingLaunch(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -81,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        Store.stopPreview()
         // 退到后台 / 熄屏且没在响：顺手清掉可能残留的「屏幕常亮」（双保险）
         if (Store.ringingAsset == null) releaseAlarmWindow()
     }

@@ -53,8 +53,9 @@ object Http {
             val total = conn.contentLengthLong
             target.parentFile?.mkdirs()
             var done = 0L
-            conn.inputStream.use { input ->
-                target.outputStream().use { output ->
+            val pending = File.createTempFile("download-", ".part", target.parentFile)
+            try {
+                conn.inputStream.use { input -> pending.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buffer)
@@ -63,9 +64,13 @@ object Http {
                         done += n
                         onProgress(done, total)
                     }
-                }
+                } }
+                check(done > 0) { "下载内容为空" }
+                check(total < 0 || done == total) { "下载内容不完整，请重试" }
+                java.nio.file.Files.move(pending.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                pending.delete()
             }
-            if (done == 0L) throw IllegalStateException("下载内容为空")
         } finally {
             conn.disconnect()
         }

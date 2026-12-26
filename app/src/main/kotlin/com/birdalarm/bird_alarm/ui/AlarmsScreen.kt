@@ -35,7 +35,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,7 +85,7 @@ private const val DOUBLE_TAP_MS = 320L
 fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
     val now by rememberMinuteClock()
     // 按响铃时间排；时间相同按 id（创建先后）
-    val alarms = Store.alarms.sortedWith(compareBy({ it.time }, { it.id }))
+    val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
     val status = remember(now, Store.alarms, Store.calendarVersion) { nextRingStatus(now, Store.nextRing(now)) }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") { StatusLine(status) }
@@ -252,9 +253,9 @@ private fun WeekdayPicker(selected: Set<Int>, onChange: (Set<Int>) -> Unit) {
             Box(
                 Modifier.weight(1f).height(48.dp)
                     .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox) {
-                        val now = System.currentTimeMillis()
+                        val now = android.os.SystemClock.uptimeMillis()
                         if (day == lastDay && now - lastTapAt < DOUBLE_TAP_MS) {
-                            lastTapAt = 0L
+                            lastDay = 0
                             onChange(if (beforeLastTap.size == 7) emptySet() else (1..7).toSet())
                         } else {
                             lastTapAt = now
@@ -263,7 +264,10 @@ private fun WeekdayPicker(selected: Set<Int>, onChange: (Set<Int>) -> Unit) {
                             onChange(if (on) selected - day else selected + day)
                         }
                     }
-                    .semantics { this.selected = on; contentDescription = "周" + weekdayShort(day) },
+                    .semantics {
+                        toggleableState = ToggleableState(on)
+                        contentDescription = "周" + weekdayShort(day)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

@@ -3,6 +3,8 @@ package com.birdalarm.bird_alarm.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +21,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import click.erikaalk.coloroskit.tokens.LocalCoDark
 import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.BirdAlarmAssets
 import com.birdalarm.bird_alarm.BuildConfig
+import com.birdalarm.bird_alarm.LightProtocol
 import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.ThemeMode
@@ -56,12 +58,15 @@ import java.net.URI
 
 private val L = CoTokens.List
 
-enum class SettingsSheet { Webhook, ApiKey }
+enum class SettingsSheet { Webhook, BindId, ApiKey }
 
 @Composable
 fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
+    val context = LocalContext.current
     val s = Store.settings
-    var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
+    var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
+    // 弹窗关掉回到前台时 refreshOnResume 会补推一次光闹钟
+    val bluetoothAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     BirdPage("设置", bottomExtra = bottomExtra) {
         item(key = "look") {
             CardGroup {
@@ -81,12 +86,22 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         item(key = "light") {
             CardGroup {
                 // 数据要离开设备：写清发什么、发给谁（DESIGN §10）
-                row { p -> CoListItem("联动 HA 光闹钟", p, summary = "把接下来几次的亮灯时间发给 Home Assistant", trailing = CoTrailing.Switch(s.lightSync) { Store.setLightSync(it) }) }
+                row { p -> CoListItem("联动 HA 光闹钟", p, summary = "把接下来几次的亮灯时间发给 Home Assistant", trailing = CoTrailing.Switch(s.lightSync) { on ->
+                    Store.setLightSync(on)
+                    val missing = Permissions.missingBluetooth(context)
+                    if (on && missing.isNotEmpty()) bluetoothAccess.launch(missing.toTypedArray())
+                }) }
                 if (s.lightSync) row { p ->
                     val host = runCatching { URI(s.lightWebhook).host }.getOrNull()
                     CoListItem(
                         "webhook 地址", p, summary = Store.lightStatus.ifEmpty { null },
                         trailing = CoTrailing.Status(host ?: "未填写", arrow = false), onClick = { sheet = SettingsSheet.Webhook },
+                    )
+                }
+                if (s.lightSync) row { p ->
+                    CoListItem(
+                        "光闹钟绑定 ID", p, trailing = CoTrailing.Status(if (s.lightBindId.isBlank()) "未填写" else "已填写", arrow = false),
+                        onClick = { sheet = SettingsSheet.BindId },
                     )
                 }
             }
@@ -105,6 +120,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         groupGap("systemGap")
         item(key = "system") {
             CardGroup {
+                row { p -> CoListItem("云端备份", p, trailing = CoTrailing.Arrow, onClick = { click.erikaalk.backup.CloudBackup.open(context) }) }
                 row { p -> CoListItem("权限自检", p, trailing = CoTrailing.Arrow, onClick = onOpenPermissions) }
                 // 就地执行的动作：行尾写“运行”，不用箭头（箭头意味着进下一页）
                 row { p ->
@@ -121,10 +137,16 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
     }
     when (sheet) {
         SettingsSheet.Webhook -> TextSheet(
-            title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", keyboardType = KeyboardType.Uri,
+            title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", secret = true,
             footer = "每次排闹钟都会把接下来几次的亮灯时间发到这个地址，由 HA 写进灯里",
             validate = { v -> if (v.isBlank() || runCatching { URI(v.trim()) }.getOrNull()?.let { it.scheme in listOf("http", "https") && !it.host.isNullOrEmpty() } == true) null else "地址要以 http:// 或 https:// 开头" },
             onSave = Store::setWebhook, onDismiss = { sheet = null },
+        )
+        SettingsSheet.BindId -> TextSheet(
+            title = "光闹钟绑定 ID", initial = s.lightBindId.trimStart('0'), label = "早鸟派小程序的账号 ID", secret = true,
+            footer = "HA 离线且推送失败时，自动用手机蓝牙连接绑定了这个 ID 的光闹钟，直接设置亮灯时间",
+            validate = { v -> if (v.isBlank() || LightProtocol.normalizeBindId(v) != null) null else "ID 最多 12 位，只含数字和字母 A 到 F" },
+            onSave = { v -> Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty()) }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> TextSheet(
             title = "xeno-canto API Key", initial = s.xenoApiKey, label = "API Key", secret = true,
@@ -159,7 +181,7 @@ private fun TextSheet(
     secret: Boolean = false,
     validate: (String) -> String? = { null },
 ) {
-    var value by rememberSaveable { mutableStateOf(initial) }
+    var value by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     CoBottomSheet(onDismissRequest = onDismiss) {
         val close = LocalCoBottomSheetClose.current
@@ -205,9 +227,8 @@ fun PermissionScreen(onBack: () -> Unit) {
         item(key = "status") { StatusLine(if (missing == 0) "所需权限已全部开启" else "有 $missing 项未开启") }
         item(key = "list") {
             CardGroup {
-                AlarmPermission.entries.forEach { perm ->
+                status.forEach { (perm, granted) ->
                     row { p ->
-                        val granted = status[perm] == true
                         CoListItem(
                             perm.title, p, summary = perm.purpose,
                             trailing = if (granted) CoTrailing.Status("已开启", arrow = false) else CoTrailing.Status("去开启"),

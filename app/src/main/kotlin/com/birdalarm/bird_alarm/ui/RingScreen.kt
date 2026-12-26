@@ -84,6 +84,10 @@ fun RingScreen(asset: String) {
     // 关闭与贪睡各震一种花样：摸黑操作时，震动是唯一能确认「我刚才到底干了什么」的信号
     fun act(outcome: Swipe) {
         if (fired || outcome == Swipe.None) return
+        if (outcome == Swipe.Snooze && !com.birdalarm.bird_alarm.Permissions.canSchedule(context)) {
+            android.widget.Toast.makeText(context, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         fired = true
         if (outcome == Swipe.Dismiss) {
             Haptics.vibrate(context, HapticPattern.Dismiss)

@@ -64,25 +64,35 @@ object ChinaHolidayData {
     fun lookup(date: LocalDate): Boolean? = offDays[date]
 
     /** 解析 timor.tech 的返回并合并进内存；解析到有效数据返回 true。 */
-    fun merge(body: String): Boolean = try {
-        val holiday = JSONObject(body).optJSONObject("holiday")
+    @Synchronized
+    fun merge(body: String, expectedYear: Int? = null): Boolean = try {
+        val response = JSONObject(body)
+        require(response.optInt("code", 0) == 0)
+        val holiday = response.getJSONObject("holiday")
         val parsed = HashMap<LocalDate, Boolean>()
-        holiday?.keys()?.forEach { key ->
-            val day = holiday.optJSONObject(key) ?: return@forEach
-            val date = day.optString("date").takeIf { it.isNotEmpty() } ?: return@forEach
-            // 宽松解析：holiday 字段可能是布尔，也可能因接口变动成数字 / 字符串
-            val raw = day.opt("holiday")
-            parsed[LocalDate.parse(date)] = raw == true || raw == 1 || raw?.toString() == "true"
+        for (key in holiday.keys()) {
+            val day = holiday.getJSONObject(key)
+            val date = LocalDate.parse(day.getString("date"))
+            require(date !in parsed)
+            parsed[date] = when (day.get("holiday").toString().lowercase()) {
+                "true", "1" -> true
+                "false", "0" -> false
+                else -> error("无效的放假标记")
+            }
         }
-        if (parsed.isNotEmpty()) offDays = offDays + parsed
-        parsed.isNotEmpty()
+        val year = expectedYear ?: parsed.keys.first().year
+        require(parsed.isNotEmpty() && parsed.keys.all { it.year == year })
+        offDays = offDays.filterKeys { it.year != year } + parsed
+        true
     } catch (_: Exception) {
         false
     }
 
     /** 用本地缓存填充内存数据（快速、无网络）。 */
     fun loadCache(store: KeyValueStore, today: LocalDate = LocalDate.now()) {
-        for (year in listOf(today.year, today.year + 1)) store.getString("$DATA_PREFIX$year")?.let { merge(it) }
+        for (year in listOf(today.year, today.year + 1)) store.getString("$DATA_PREFIX$year")?.let {
+            if (!merge(it, year)) store.remove("$FETCHED_PREFIX$year")
+        }
     }
 
     /** 后台刷新当年与次年的数据，一周内刷过就跳过；有更新返回 true（调用方据此重排闹钟）。 */
@@ -91,13 +101,14 @@ object ChinaHolidayData {
         val year = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).year
         for (y in listOf(year, year + 1)) {
             val fetchedAt = store.getLong("$FETCHED_PREFIX$y") ?: 0L
-            if (store.getString("$DATA_PREFIX$y") != null && now - fetchedAt < REFRESH_MILLIS) continue
+            if (store.getString("$DATA_PREFIX$y") != null && now - fetchedAt in 0 until REFRESH_MILLIS) continue
             try {
                 val body = fetch("https://timor.tech/api/holiday/year/$y")
-                if (merge(body)) {
+                val previous = offDays
+                if (merge(body, y)) {
                     store.putString("$DATA_PREFIX$y", body)
                     store.putLong("$FETCHED_PREFIX$y", now)
-                    changed = true
+                    if (previous != offDays) changed = true
                 }
             } catch (_: Exception) {
                 // 离线 / 失败：继续用缓存或内置 2026 表

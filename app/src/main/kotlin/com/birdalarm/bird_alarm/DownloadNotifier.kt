@@ -19,7 +19,7 @@ object DownloadNotifier {
     // progress < 0 表示进度未知（例如正在转码），显示不确定进度条。
     fun update(context: Context, title: String, text: String, progress: Int) {
         val notificationManager = ensureChannel(context)
-        val builder = newBuilder(context)
+        val builder = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -47,7 +47,7 @@ object DownloadNotifier {
     // 下载结束：换成一条普通（可滑掉、几秒后自动消失）的完成/失败提示，不再常驻。
     fun finish(context: Context, title: String, text: String) {
         val notificationManager = ensureChannel(context)
-        val builder = newBuilder(context)
+        val builder = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -56,9 +56,7 @@ object DownloadNotifier {
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent(context))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setTimeoutAfter(8_000)
-        }
+        builder.setTimeoutAfter(8_000)
         notificationManager.notify(NOTIFICATION_ID, builder.build())
     }
 
@@ -70,27 +68,17 @@ object DownloadNotifier {
     private fun ensureChannel(context: Context): NotificationManager {
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // IMPORTANCE_LOW：进度每变一次就更新一次通知，不能每次都出声。
-            val channel = NotificationChannel(
-                CHANNEL_ID, "鸟鸣下载", NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "下载鸟鸣时的进度提示"
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setShowBadge(false)
-            }
-            notificationManager.createNotificationChannel(channel)
+        // IMPORTANCE_LOW：进度每变一次就更新一次通知，不能每次都出声。
+        val channel = NotificationChannel(
+            CHANNEL_ID, "鸟鸣下载", NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "下载鸟鸣时的进度提示"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
         }
+        notificationManager.createNotificationChannel(channel)
         return notificationManager
     }
-
-    private fun newBuilder(context: Context): Notification.Builder =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
 
     private fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
         context,

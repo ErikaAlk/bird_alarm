@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
@@ -73,11 +75,17 @@ private val L = CoTokens.List
 @Composable
 fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = remember(query, Store.names) { Store.filterNames(query) }
+    val names = Store.names
+    val term = query.trim()
+    val matches by produceState<List<BirdName>?>(null, term, names) {
+        value = null
+        value = withContext(Dispatchers.Default) { Store.filterNames(term, names) }
+    }
+    val results = matches.orEmpty()
     val today = rememberMinuteClock().value.toLocalDate()
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
-    val library = Store.library.sortedBy { it.builtIn }
+    val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { Store.importAudio(it) } }
     BirdPage(
         "鸟鸣",
@@ -91,7 +99,9 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
             }
         }
         if (query.isNotBlank()) {
-            if (results.isEmpty()) {
+            if (matches == null || names.isEmpty()) {
+                item(key = "searchLoading") { CoLoading() }
+            } else if (results.isEmpty()) {
                 item(key = "noResult") { CoEmptyState("无搜索结果") }
             } else {
                 item(key = "resultsGap") { Spacer(Modifier.height(L.groupTop)) }
@@ -120,7 +130,7 @@ private fun DownloadState(progress: Float?) {
 
 @Composable
 private fun PlayState(playing: Boolean) {
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(48.dp).semantics { stateDescription = if (playing) "正在试听，点按停止" else "点按试听" }, contentAlignment = Alignment.Center) {
         GlyphIcon(if (playing) Glyph.Pause else Glyph.Play, CoTokens.Color.label1.current)
     }
 }
@@ -182,7 +192,10 @@ private fun DailyBirdCard(bird: BirdName) {
             val (result: PhotoResult, file) = Store.loadPhoto(bird.sci, forceRefresh = attempt > 0)
             val bitmap = file?.let { runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull() }
             if (bitmap != null && result.photo != null) PhotoState.Shown(bitmap, result.photo.attribution)
-            else PhotoState.Missing(failed = result.status != PhotoStatus.None)
+            else {
+                file?.delete()
+                PhotoState.Missing(failed = result.status != PhotoStatus.None)
+            }
         }
     }
     val sound = Store.soundFor(bird)
@@ -240,7 +253,7 @@ fun XenoScreen(onBack: () -> Unit) {
         item(key = "query") {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
                 CoTextField(
-                    Store.xenoQuery, { Store.xenoQuery = it }, label = "查询条件",
+                    Store.xenoQuery, Store::editQuery, label = "查询条件",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { Store.searchXeno() }),
                 )
@@ -258,7 +271,8 @@ fun XenoScreen(onBack: () -> Unit) {
         if (results.isNotEmpty()) {
             item(key = "resultsTitle") { CoCategoryTitle("搜索结果") }
             itemsIndexed(results, key = { _, s -> "xc:" + s.id }) { i, sound ->
-                SoundRow(sound, positionOf(i, results.size), onAdd = if (library.any { it.id == sound.id }) null else Store::addSound)
+                val saved = library.firstOrNull { it.id == "${sound.id}-local" } ?: library.firstOrNull { it.id == sound.id }
+                SoundRow(saved ?: sound, positionOf(i, results.size), onAdd = if (saved == null) Store::addSound else null)
             }
             item(key = "resultsFooter") { Footer("加进音库的录音可以在线试听，下载到本机后才会在闹钟里响") }
         }
