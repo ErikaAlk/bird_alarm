@@ -65,7 +65,7 @@ object BirdPhotos {
             val url = data.optStringOrNull("url")
             when {
                 !url.isNullOrEmpty() -> PhotoResult(PhotoStatus.Found, BirdPhoto(url, data.optString("attribution")))
-                now - data.optLong("ts") < NEGATIVE_TTL_MILLIS -> PhotoResult(PhotoStatus.None)
+                data.optBoolean("none") && now - data.optLong("ts") in 0 until NEGATIVE_TTL_MILLIS -> PhotoResult(PhotoStatus.None)
                 else -> null
             }
         } catch (_: Exception) {
@@ -87,14 +87,14 @@ object BirdPhotos {
         "&iiprop=${enc("url|mime|extmetadata")}&iiurlwidth=640&format=json"
 
     fun parseINaturalist(body: String): PhotoResult {
-        val results = JSONObject(body).optJSONArray("results") ?: return PhotoResult(PhotoStatus.None)
+        val results = JSONObject(body).optJSONArray("results") ?: return PhotoResult(PhotoStatus.Failed)
         for (i in 0 until results.length()) {
             val observation = results.getJSONObject(i)
             val photo = observation.optJSONArray("photos")?.optJSONObject(0) ?: continue
             val rawUrl = photo.optStringOrNull("url").orEmpty()
             val license = photo.optStringOrNull("license_code").orEmpty().trim()
             // 没有许可证 = 保留所有权利，跳过（photo_license 已经筛过一道，这里再兜一层）
-            if (rawUrl.isEmpty() || license.isEmpty()) continue
+            if (rawUrl.isEmpty() || license.lowercase() !in CC_LICENSES.split(',')) continue
             val user = observation.optJSONObject("user")
             val author = user?.optStringOrNull("name")?.trim().takeUnless { it.isNullOrEmpty() }
                 ?: user?.optStringOrNull("login")?.trim().orEmpty()
@@ -108,7 +108,10 @@ object BirdPhotos {
     }
 
     fun parseCommons(body: String): PhotoResult {
-        val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return PhotoResult(PhotoStatus.None)
+        val response = JSONObject(body)
+        if (response.has("error")) return PhotoResult(PhotoStatus.Failed)
+        val query = response.optJSONObject("query") ?: return PhotoResult(PhotoStatus.Failed)
+        val pages = query.optJSONObject("pages") ?: return PhotoResult(PhotoStatus.None)
         for (key in pages.keys()) {
             val info = pages.getJSONObject(key).optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
             if (!info.optString("mime").startsWith("image/")) continue
@@ -116,6 +119,7 @@ object BirdPhotos {
             val meta = info.optJSONObject("extmetadata")
             val author = plainText(meta?.optJSONObject("Artist")?.optString("value").orEmpty())
             val license = plainText(meta?.optJSONObject("LicenseShortName")?.optString("value").orEmpty())
+            if (license.isBlank()) continue
             return PhotoResult(PhotoStatus.Found, BirdPhoto(url, listOf("Wikimedia Commons", author, license).filter { it.isNotEmpty() }.joinToString(" · ")))
         }
         return PhotoResult(PhotoStatus.None)
@@ -135,13 +139,7 @@ object BirdPhotos {
      */
     fun imageFile(dir: File, sci: String, photo: BirdPhoto, forceRefresh: Boolean = false): File? = try {
         val file = File(dir, sci.replace(Regex("[^a-zA-Z0-9_.-]+"), "_") + ".img")
-        // 手动重试时把上次下坏的文件删掉，否则会一直读到那个坏文件
-        if (forceRefresh) file.delete()
-        if (!(file.exists() && file.length() > 0)) {
-            val tmp = File(dir, file.name + ".part")
-            Http.download(photo.url, tmp)
-            tmp.renameTo(file)
-        }
+        if (forceRefresh || file.length() == 0L) Http.download(photo.url, file)
         file.takeIf { it.exists() && it.length() > 0 }
     } catch (_: Exception) {
         null

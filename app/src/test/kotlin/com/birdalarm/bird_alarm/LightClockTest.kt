@@ -1,0 +1,82 @@
+package com.birdalarm.bird_alarm
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+/** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
+class LightClockTest {
+    private fun hex(text: String) = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    // 2026-09-28 是周一
+    private fun at(day: Int, hour: Int, minute: Int) = LocalDateTime.of(2026, 9, day, hour, minute)
+
+    @Test
+    fun `帧和校验与实机一致`() {
+        assertArrayEquals(hex("F5A202010A3B"), LightProtocol.frame(0xA2, 1, 10))
+        assertArrayEquals(hex("F50108A837000000001234"), LightProtocol.handshake("000000001234").dropLast(1).toByteArray())
+    }
+
+    @Test
+    fun `一次通知里的多帧都拆得开，校验错的丢掉`() {
+        val a = LightProtocol.frame(0x02, 0xA8, 0x37)
+        val b = LightProtocol.frame(0xA2, 1, 3)
+        assertEquals(listOf(0x02, 0xA2), LightProtocol.split(a + b).map { it.cmd })
+        a[a.size - 1] = (a.last().toInt() xor 1).toByte()
+        assertEquals(listOf(0xA2), LightProtocol.split(a + b).map { it.cmd })
+    }
+
+    @Test
+    fun `日出唤醒读写一致，每个小时都换算得回来`() {
+        val alarm = SunriseAlarm(0, 0, 0, LocalTime.of(6, 59), 0x7F, 30, true)
+        assertArrayEquals(intArrayOf(0, 0, 0, 0, 0x7F, 6, 59, 30, 1), alarm.encode())
+        for (h in 0..23) {
+            val each = alarm.copy(time = LocalTime.of(h, 7))
+            assertEquals(each, SunriseAlarm.decode(each.encode().toList()))
+        }
+    }
+
+    @Test
+    fun `只勾 7 天内同一时刻要亮的星期，其他字段不动`() {
+        val times = listOf(at(28, 6, 50), at(29, 8, 20), at(30, 6, 50))
+        val plan = lightPlan(times, at(27, 22, 0))
+        assertEquals(LightPlan.On(at(28, 6, 50), 0b0000101), plan)
+        val before = SunriseAlarm(1, 2, 7, LocalTime.of(9, 0), 0x7F, 15, false)
+        assertEquals(before.copy(time = LocalTime.of(6, 50), weekdays = 0b0000101, enabled = true), before.with(plan))
+        // 周一亮完换成周二
+        assertEquals(LightPlan.On(at(29, 8, 20), 0b0000010), lightPlan(times, at(28, 7, 31)))
+    }
+
+    @Test
+    fun `正在亮时不改，7 天内没有就关掉`() {
+        val times = listOf(at(28, 6, 50), at(29, 8, 20))
+        assertEquals(LightPlan.Glowing(at(28, 7, 30)), lightPlan(times, at(28, 7, 0)))
+        assertEquals(LightPlan.Off, lightPlan(times, at(20, 6, 0)))
+        assertEquals(LightPlan.Off, lightPlan(emptyList(), at(20, 6, 0)))
+    }
+
+    @Test
+    fun `正在亮的那一次留在时刻表里，闹钟响过或删掉都一样`() {
+        val alarm = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 10)
+        val told = listOf(at(28, 6, 50), at(29, 6, 50))
+        fun times(now: LocalDateTime, alarms: List<BirdAlarm>) = lightTimes(upcomingOccurrences(alarms, now), told, now)
+        assertEquals(listOf(at(28, 6, 50), at(29, 6, 50)), times(at(28, 7, 5), listOf(alarm)).take(2))
+        assertEquals(listOf(at(28, 6, 50)), times(at(28, 6, 55), emptyList()))
+        // 亮完 40 分钟后不再保留
+        assertEquals(at(29, 6, 50), times(at(28, 7, 30), listOf(alarm)).first())
+        // 没告诉过灯的，亮灯时刻已过就不补
+        assertEquals(at(29, 6, 50), lightTimes(upcomingOccurrences(listOf(alarm), at(28, 6, 55)), emptyList(), at(28, 6, 55)).first())
+    }
+
+    @Test
+    fun `绑定 ID 左补零，没绑定的值不认`() {
+        assertEquals("00000000ABCD", LightProtocol.normalizeBindId(" abcd "))
+        assertNull(LightProtocol.normalizeBindId("0"))
+        assertNull(LightProtocol.normalizeBindId("FFFFFFFFFFFF"))
+        assertNull(LightProtocol.normalizeBindId("1234567890123"))
+        assertEquals("000000001234", LightProtocol.advertisedBindId(hex("000000001234" + "010203040506")))
+    }
+}

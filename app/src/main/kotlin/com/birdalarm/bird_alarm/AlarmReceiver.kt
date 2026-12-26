@@ -14,15 +14,27 @@ import android.os.PowerManager
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val now = System.currentTimeMillis()
+        val prefs = nativePrefs(context)
+        val regularAt = readUpcomingTriggers(context).firstOrNull() ?: 0L
+        val snoozeAt = prefs.getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
+        // 覆盖安装后系统可能仍持有 2.0.3 的广播，只接收已经到点的那一轮。
+        val legacy = intent.action == null && !intent.hasExtra(EXTRA_TRIGGER_AT) && intent.getBooleanExtra("launch_alarm", false)
+        val snooze = if (legacy) snoozeAt in 1..now else intent.getBooleanExtra(EXTRA_SNOOZE, false)
+        val expected = if (snooze) snoozeAt else regularAt
+        val at = if (legacy) expected else intent.getLongExtra(EXTRA_TRIGGER_AT, 0L)
+        if (!matchesAlarm(at, expected, now, countdown = intent.action != null)) return
         when (intent.action) {
             ACTION_PRE_ALARM -> {
-                showCountdownNotification(context, intent.getLongExtra(EXTRA_TRIGGER_AT, 0L))
+                if (at - now in 1..PRE_ALARM_LEAD_MILLIS) showCountdownNotification(context, at)
                 return
             }
             ACTION_CANCEL_UPCOMING -> {
-                cancelUpcoming(context, intent.getLongExtra(EXTRA_TRIGGER_AT, 0L))
+                if (snooze) cancelSnooze(context) else cancelUpcoming(context, at)
                 return
             }
+            null -> Unit
+            else -> return
         }
 
         cancelThisAlarmRound(context)
@@ -32,13 +44,10 @@ class AlarmReceiver : BroadcastReceiver() {
             cancel(MainActivity.GUARD_NOTIFICATION_ID)
         }
 
-        val prefs = nativePrefs(context)
-        val now = System.currentTimeMillis()
-        val lastTrigger = prefs.getLong("last_trigger_at", 0L)
-        if (now - lastTrigger < 30_000) return
-
-        prefs
-            .edit()
+        val source = if (snooze) prefs.getString(AlarmControl.ACTIVE_ID, null) else
+            org.json.JSONObject(prefs.getString(AlarmControl.SOURCES, "{}")!!).optStringOrNull(at.toString())
+        prefs.edit()
+            .putString(AlarmControl.ACTIVE_ID, source)
             .putBoolean("launch_alarm", true)
             .putLong("last_trigger_at", now)
             .apply()
@@ -57,11 +66,7 @@ class AlarmReceiver : BroadcastReceiver() {
         try {
             val soundIntent = Intent(context, AlarmSoundService::class.java)
                 .setAction(AlarmSoundService.ACTION_RING)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(soundIntent)
-            } else {
-                context.startService(soundIntent)
-            }
+            context.startForegroundService(soundIntent)
         } catch (_: Exception) {
             // 前台服务启动失败时，上面的 NativeAlarmPlayer 已作为兜底在响铃。
         }
@@ -94,6 +99,8 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_PRE_ALARM = "com.birdalarm.bird_alarm.PRE_ALARM"
         const val ACTION_CANCEL_UPCOMING = "com.birdalarm.bird_alarm.CANCEL_UPCOMING"
         const val EXTRA_TRIGGER_AT = "trigger_at"
+        const val EXTRA_SNOOZE = "snooze"
+        const val SNOOZE_NOTIFICATION_ID = 1017
         const val PRE_ALARM_REQUEST_CODE = 1007
         const val CANCEL_REQUEST_CODE = 1008
         const val COUNTDOWN_CONTENT_REQUEST_CODE = 1009
@@ -108,21 +115,20 @@ class AlarmReceiver : BroadcastReceiver() {
             triggerAt: Long,
             title: String = "🐦 鸟瘾闹钟即将响起",
             text: String = "鸟鸣闹钟即将在设定时间响起",
+            snooze: Boolean = false,
         ) {
             if (triggerAt <= 0L) return
             val notificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = NotificationChannel(
-                    COUNTDOWN_CHANNEL_ID,
-                    "鸟瘾闹钟倒计时",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = "响铃前的倒计时提醒"
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                notificationManager.createNotificationChannel(channel)
+            val channel = NotificationChannel(
+                COUNTDOWN_CHANNEL_ID,
+                "鸟瘾闹钟倒计时",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "响铃前的倒计时提醒"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
+            notificationManager.createNotificationChannel(channel)
 
             val contentIntent = PendingIntent.getActivity(
                 context,
@@ -139,64 +145,47 @@ class AlarmReceiver : BroadcastReceiver() {
                 CANCEL_REQUEST_CODE,
                 Intent(context, AlarmReceiver::class.java)
                     .setAction(ACTION_CANCEL_UPCOMING)
+                    .setData(android.net.Uri.parse("birdalarm://cancel/$snooze/$triggerAt"))
+                    .putExtra(EXTRA_SNOOZE, snooze)
                     .putExtra(EXTRA_TRIGGER_AT, triggerAt),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val builder =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Notification.Builder(context, COUNTDOWN_CHANNEL_ID)
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(context)
-                }
-            builder
+            val builder = Notification.Builder(context, COUNTDOWN_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                // 后台复查会重排闹钟、重发这条通知，不能每次都出声
+                .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(triggerAt)
                 .setShowWhen(true)
                 .setContentIntent(contentIntent)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "关闭闹钟", cancelIntent)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, if (snooze) "结束贪睡" else "跳过本次", cancelIntent)
                 // 显示一个动态倒计时（剩余 X 分 X 秒）。
-                builder.setUsesChronometer(true)
-                builder.setChronometerCountDown(true)
-            }
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
             requestPromotedOngoing(builder)
-            notificationManager.notify(COUNTDOWN_NOTIFICATION_ID, builder.build())
+            notificationManager.notify(if (snooze) SNOOZE_NOTIFICATION_ID else COUNTDOWN_NOTIFICATION_ID, builder.build())
         }
 
-        // 用户在倒计时通知里点「关闭闹钟」：取消本轮即将到来的响铃，并清掉相关通知/服务。
-        // skipTriggerAt = 这一次被跳过的触发时刻；记到 prefs，App 重排时跳过它，避免「关了又被排回来」。
-        fun cancelUpcoming(context: Context, skipTriggerAt: Long) {
+        // 只跳过通知对应的正式闹钟，保留正在响铃和等待贪睡的时刻。
+        private fun cancelUpcoming(context: Context, skipTriggerAt: Long) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             listOf(1001, 1004).forEach { alarmManager.cancel(alarmBroadcastPendingIntent(context, it)) }
-            // 连带挂着的贪睡也一起取消。
-            cancelSnooze(context)
-            try {
-                context.stopService(Intent(context, AlarmSoundService::class.java))
-            } catch (_: Exception) {
-            }
-            NativeAlarmPlayer.stop(context)
+            alarmManager.cancel(preAlarmPendingIntent(context, 0L))
             val notificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(COUNTDOWN_NOTIFICATION_ID)
-            notificationManager.cancel(AlarmSoundService.NOTIFICATION_ID)
             notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
-            nativePrefs(context)
-                .edit()
-                .putBoolean("launch_alarm", false)
-                .putLong("skip_trigger_at", skipTriggerAt)
-                .apply()
-            // 关掉「即将响的这次(skipTriggerAt)」后，从时刻表里排掉它（及更早的），把剩下最早的那次完整排上
-            // （精确闹钟 + 响铃前倒计时 + 已守护通知）。这样关掉贪睡/倒计时后，下一次照常响、无需打开 App，
-            // 相近的多个闹钟也能续上。App 下次同步会刷新整张表并跳过本次(skip_trigger_at)。
+            AlarmControl.skip(context, skipTriggerAt)
             armNextUpcoming(context, skipTriggerAt)
+            if (context.getSystemService(android.os.UserManager::class.java).isUserUnlocked && Store.needsLightSync(context)) {
+                LightSync.schedule(context, java.time.Duration.ofSeconds(1))
+            }
         }
 
         // 在 Android 16 (API 36) 上把常驻通知请求提级为 Live Update。

@@ -5,8 +5,9 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
+import java.nio.channels.FileChannel
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
@@ -17,19 +18,31 @@ import kotlin.math.min
  */
 object AudioTranscoder {
     fun transcode(inputPath: String, outputPath: String, gain: Float): String {
-        val decoded = decodeToPcm(inputPath, gain)
-        encodeAac(decoded.pcm, decoded.sampleRate, decoded.channelCount, outputPath)
-        return outputPath
+        val pcm = File.createTempFile("bird-", ".pcm", File(outputPath).parentFile)
+        try {
+            val decoded = pcm.outputStream().buffered().use { decodeToPcm(inputPath, gain, it) }
+            pcm.inputStream().channel.use { encodeAac(it, decoded.sampleRate, decoded.channelCount, outputPath) }
+            return outputPath
+        } finally {
+            pcm.delete()
+        }
     }
 
     private data class DecodedAudio(
-        val pcm: ByteArray,
         val sampleRate: Int,
         val channelCount: Int
     )
 
-    private fun decodeToPcm(inputPath: String, gain: Float): DecodedAudio {
+    private fun decodeToPcm(inputPath: String, gain: Float, output: OutputStream): DecodedAudio {
         val extractor = MediaExtractor()
+        try {
+            return decode(extractor, inputPath, gain, output)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun decode(extractor: MediaExtractor, inputPath: String, gain: Float, output: OutputStream): DecodedAudio {
         extractor.setDataSource(inputPath)
         var trackIndex = -1
         var format: MediaFormat? = null
@@ -43,27 +56,36 @@ object AudioTranscoder {
             }
         }
         if (trackIndex < 0 || format == null) {
-            extractor.release()
-            throw IllegalArgumentException("No audio track found")
+            throw IllegalArgumentException("文件中没有音轨")
         }
 
         extractor.selectTrack(trackIndex)
         val mime = format.getString(MediaFormat.KEY_MIME)
-            ?: throw IllegalArgumentException("Missing audio mime")
-        val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        val channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            ?: throw IllegalArgumentException("缺少音频格式")
         val decoder = MediaCodec.createDecoderByType(mime)
+        try {
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            decodeFrames(decoder, extractor, gain, output)
+            val decoded = decoder.outputFormat
+            return DecodedAudio(decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE), decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+        } finally {
+            decoder.release()
+        }
+    }
+
+    private fun decodeFrames(decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream) {
         val bufferInfo = MediaCodec.BufferInfo()
-        val output = ByteArrayOutputStream()
-        decoder.configure(format, null, null, 0)
-        decoder.start()
 
         var inputDone = false
         var outputDone = false
+        var chunk = ByteArray(16_384)
         while (!outputDone) {
+            var fed = false
             if (!inputDone) {
-                val inputBufferIndex = decoder.dequeueInputBuffer(10_000)
+                val inputBufferIndex = decoder.dequeueInputBuffer(0)
                 if (inputBufferIndex >= 0) {
+                    fed = true
                     val inputBuffer = decoder.getInputBuffer(inputBufferIndex)
                     val sampleSize =
                         if (inputBuffer == null) -1 else extractor.readSampleData(inputBuffer, 0)
@@ -89,19 +111,26 @@ object AudioTranscoder {
                 }
             }
 
-            when (val outputBufferIndex = decoder.dequeueOutputBuffer(bufferInfo, 10_000)) {
+            // 还能送入下一帧时立即继续，只有输入已满或结束后才阻塞等待输出。
+            when (val outputBufferIndex = decoder.dequeueOutputBuffer(bufferInfo, if (fed) 0 else 10_000)) {
                 MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val format = decoder.outputFormat
+                    check(!format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
+                        format.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_16BIT) {
+                        "不支持此录音的采样格式"
+                    }
+                }
                 else -> {
                     if (outputBufferIndex >= 0) {
                         val outputBuffer = decoder.getOutputBuffer(outputBufferIndex)
                         if (outputBuffer != null && bufferInfo.size > 0) {
                             outputBuffer.position(bufferInfo.offset)
                             outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            val chunk = ByteArray(bufferInfo.size)
-                            outputBuffer.get(chunk)
-                            amplifyPcm16(chunk, gain)
-                            output.write(chunk)
+                            if (chunk.size < bufferInfo.size) chunk = ByteArray(bufferInfo.size)
+                            outputBuffer.get(chunk, 0, bufferInfo.size)
+                            amplifyPcm16(chunk, bufferInfo.size, gain)
+                            output.write(chunk, 0, bufferInfo.size)
                         }
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             outputDone = true
@@ -112,15 +141,11 @@ object AudioTranscoder {
             }
         }
 
-        decoder.stop()
-        decoder.release()
-        extractor.release()
-        return DecodedAudio(output.toByteArray(), sampleRate, channelCount)
     }
 
-    private fun amplifyPcm16(bytes: ByteArray, gain: Float) {
+    private fun amplifyPcm16(bytes: ByteArray, size: Int, gain: Float) {
         var index = 0
-        while (index + 1 < bytes.size) {
+        while (index + 1 < size) {
             val low = bytes[index].toInt() and 0xff
             val high = bytes[index + 1].toInt()
             val sample = (high shl 8) or low
@@ -131,7 +156,8 @@ object AudioTranscoder {
         }
     }
 
-    private fun encodeAac(pcm: ByteArray, sampleRate: Int, channelCount: Int, outputPath: String) {
+    private fun encodeAac(pcm: FileChannel, sampleRate: Int, channelCount: Int, outputPath: String) {
+        check(pcm.size() > 0 && pcm.size() % (channelCount * 2) == 0L) { "音频数据不完整" }
         File(outputPath).parentFile?.mkdirs()
         val format = MediaFormat.createAudioFormat(
             MediaFormat.MIMETYPE_AUDIO_AAC,
@@ -143,24 +169,39 @@ object AudioTranscoder {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        val muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            val muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            try {
+                encodeFrames(pcm, sampleRate, channelCount, encoder, muxer)
+                muxer.stop()
+            } finally {
+                muxer.release()
+            }
+        } finally {
+            encoder.release()
+        }
+    }
+
+    private fun encodeFrames(pcm: FileChannel, sampleRate: Int, channelCount: Int, encoder: MediaCodec, muxer: MediaMuxer) {
         val bufferInfo = MediaCodec.BufferInfo()
         val bytesPerFrame = max(1, channelCount * 2)
         var trackIndex = -1
         var muxerStarted = false
-        var inputOffset = 0
+        var inputOffset = 0L
         var inputDone = false
-
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
+        val total = pcm.size()
 
         while (true) {
+            var fed = false
             if (!inputDone) {
-                val inputBufferIndex = encoder.dequeueInputBuffer(10_000)
+                val inputBufferIndex = encoder.dequeueInputBuffer(0)
                 if (inputBufferIndex >= 0) {
-                    val inputBuffer = encoder.getInputBuffer(inputBufferIndex)
-                    inputBuffer?.clear()
-                    val remaining = pcm.size - inputOffset
+                    fed = true
+                    val inputBuffer = checkNotNull(encoder.getInputBuffer(inputBufferIndex))
+                    inputBuffer.clear()
+                    val remaining = total - inputOffset
                     if (remaining <= 0) {
                         val presentationTimeUs =
                             (inputOffset / bytesPerFrame) * 1_000_000L / sampleRate
@@ -173,8 +214,10 @@ object AudioTranscoder {
                         )
                         inputDone = true
                     } else {
-                        val size = min(inputBuffer?.capacity() ?: 0, remaining)
-                        inputBuffer?.put(pcm, inputOffset, size)
+                        val size = min(inputBuffer.capacity().toLong(), remaining).toInt() / bytesPerFrame * bytesPerFrame
+                        check(size > 0)
+                        inputBuffer.limit(size)
+                        while (inputBuffer.hasRemaining()) check(pcm.read(inputBuffer) > 0)
                         val presentationTimeUs =
                             (inputOffset / bytesPerFrame) * 1_000_000L / sampleRate
                         encoder.queueInputBuffer(inputBufferIndex, 0, size, presentationTimeUs, 0)
@@ -183,10 +226,8 @@ object AudioTranscoder {
                 }
             }
 
-            when (val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000)) {
-                MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (inputDone) continue
-                }
+            when (val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, if (fed) 0 else 10_000)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     trackIndex = muxer.addTrack(encoder.outputFormat)
                     muxer.start()
@@ -211,9 +252,5 @@ object AudioTranscoder {
             }
         }
 
-        encoder.stop()
-        encoder.release()
-        muxer.stop()
-        muxer.release()
     }
 }

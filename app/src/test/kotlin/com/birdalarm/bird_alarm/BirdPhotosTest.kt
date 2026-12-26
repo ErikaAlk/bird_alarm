@@ -12,6 +12,12 @@ import java.io.IOException
  * 否则第一次没网之后照片永远出不来。
  */
 class BirdPhotosTest {
+    @Test
+    fun `接口返回错误对象时允许重试`() {
+        assertEquals(PhotoStatus.Failed, BirdPhotos.parseCommons("""{"error":{"code":"maxlag"}}""").status)
+        assertEquals(PhotoStatus.Failed, BirdPhotos.parseINaturalist("""{"error":"busy"}""").status)
+    }
+
     private class MemoryStore : KeyValueStore {
         val map = HashMap<String, Any>()
         override fun getString(key: String) = map[key] as? String

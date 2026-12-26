@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Windows 上跑 Gradle 先设** `$env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'`，否则 agent 的 shell 里报
   `Unable to establish loopback connection`。设了就能在 Windows 直接构建，不用再去 WSL（Flutter 时代的 WSL 构建路径作废）。
 - `.\gradlew.bat :app:testDebugUnitTest`：JVM 单测（`app/src/test`）。排程与课表 / 节假日（`ScheduleTest`）、倒计时和文案、每日一鸟（`TextTest`）、
-  照片查找与缓存（`BirdPhotosTest`）、响铃页手势与三种震法（`RingGestureTest`）、响铃抽鸟（`RingPoolTest`）。改了逻辑必跑。
+  照片查找与缓存（`BirdPhotosTest`）、响铃页手势与三种震法（`RingGestureTest`）、响铃抽鸟（`RingPoolTest`）、光闹钟蓝牙帧与亮灯计划（`LightClockTest`）。改了逻辑必跑。
 - `.\gradlew.bat :app:assembleRelease`：日常装机的包，`app\build\outputs\apk\release\app-release.apk`（单个通用包，没有原生库，不用再按架构拆）。
   Windows 上改一处重新构建约 1 分钟。
 - **release 一直用 debug 签名**（`app/build.gradle.kts` 写死），换签名就装不上旧版，只能卸载重装、闹钟和设置全丢。
@@ -25,6 +25,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 模拟器 `pixel9_api36` / `pixel9_api36_2`（见 `~\.claude\ENVIRONMENT.md`）。没装 Cadence 的那台读不到课表，课表规则走「按早八」兜底。
 
 ## 架构
+
+`BirdApplication` 在首次解锁后的 `attachBaseContext()` 安装共享云端备份，早于业务读取设置；锁定启动完全跳过凭据加密存储与 WorkManager。进程在解锁前已经启动时，`BootReceiver` 的解锁分支和 `MainActivity` 会补齐初始化。恢复或取消恢复后等待 `Store.syncAfterRestore()` 完成实际闹钟重排，再清理恢复记录。SDK 与协议见同级 `app-cloud-backup`。
 
 单 Activity + Compose 界面 + 原生闹钟引擎（沿用 1.x 的 Kotlin 引擎，没重写）。
 
@@ -44,19 +46,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     测完 `locksettings clear --old 1234`。几个坑：重启前**别 `am force-stop`**（包进入 stopped 状态，开机广播都不发给它，用 HOME + `am kill`）；
     未解锁时 `/sdcard` 不可用，`uiautomator dump` 要写到 `/data/local/tmp`；`adb root` 重启后要重新执行。
     对照用 `pm disable com.birdalarm.bird_alarm/.BootReceiver`，**等它写进 `/data/system/users/0/package-restrictions.xml` 再重启**，否则停用没落盘、重启后照样生效。
-    2026-09-26 在 API 36 模拟器上实测：`adb install -r` 本身不清闹钟（停用接收器照样在），`MY_PACKAGE_REPLACED` 只是兜底（ColorOS 真机上覆盖安装会不会清闹钟没验证过）。
-  - `AlarmReceiver.kt`：闹钟广播，起前台服务、播声音、响铃前 10 分钟倒计时通知；响铃那一刻清掉「已守护」通知。
+    2026-09-26 在 API 36 模拟器上实测：`adb install -r` 本身不清闹钟（停用接收器照样在），`MY_PACKAGE_REPLACED` 只是兜底。
+    **ColorOS 真机上覆盖安装会清掉闹钟**（2026-12-25，PJZ110）：熄屏时安装，一分半钟后进程仍未启动、闹钟一个不剩，打开 App 才补排。用 adb 装完必须启动一次 App。
+  - `AlarmReceiver.kt`：正式闹钟的两路广播按 `upcoming_triggers` 首项核对，贪睡按 `snooze_until` 核对。先验证来源和时刻再撤销排程。正式倒计时通知 1010，贪睡通知 1017。跳过记录保存在 `skipped_triggers`，兼容旧的 `skip_trigger_at`。排程时将时刻与闹钟 ID 保存到 `upcoming_alarm_ids`，响铃后 `active_alarm_id` 跟踪贪睡来源。
   - `AlarmSoundService.kt`：前台服务，持续播放 + 响铃通知（id=`1001`，唯一）+ 贪睡（`ACTION_SNOOZE`，5 分钟）。只在真正响铃时存在；`ACTION_ARM` 只有「测试闹钟」在用。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
-  - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt`：下载后转 m4a 并放大 2.5 倍，**必须在后台线程调**。
+  - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
   - 引擎状态都在 prefs `bird_alarm_native`，**一律经 `nativePrefs(context)` 取**（`AlarmShared.kt`），别再直接 `getSharedPreferences(PREFS_NAME)`：
     它在设备加密存储（`/data/user_de/0/<包名>/shared_prefs/`），2.0.2 及以前在凭据加密存储，解锁后第一次用到时 `moveSharedPreferencesFrom` 整份搬过来，
     搬完记 `moved_to_device_storage`，只搬一次（覆盖安装时 `MY_PACKAGE_REPLACED` 就会触发）。键：`ringing_asset`、`launch_alarm`、`upcoming_triggers`、`sound_pool`、`sound_names`、`skip_trigger_at`、`snooze_until`、`fade_in_seconds`。
 - **界面层**：
-  - `Store.kt`：进程级单例，界面全部状态（Compose state）和业务：闹钟、音库、设置、下载、试听、光闹钟推送。`sync()` 把「接下来 8 次」交给引擎并推给 HA。
+  - `Store.kt`：进程级单例，界面全部状态（Compose state）和业务：闹钟、音库、设置、下载、试听、光闹钟推送。`sync()` 把「接下来 8 次」交给引擎，再推给光闹钟（两把锁，推送慢不挡排闹钟）。
     App 自己的数据在 prefs `bird_alarm_app`。
   - `Model.kt`：数据模型（JSON 与 Flutter 版同格式）和排程纯函数（`nextOccurrence`、`upcomingOccurrences`、`lightStartTimes`、`countdownText`…）。
+  - `LightClock.kt`（光闹钟蓝牙帧、`lightPlan`，纯函数）、`LightClockLink.kt`（扫描、连接、写入、核对）、`LightSync.kt`（后台复查：系统闹钟 + 前台服务）。
   - `Calendar.kt`：`ChinaWorkdayCalendar` / `ChinaHolidayData`（节假日）/ `CadenceSchedule` / `scheduleDayOf`。
   - `MainActivity.kt`：监听 `ringing_asset` 交给 Store、响铃时点亮屏幕 / 响完释放、主题与系统栏。
   - `ui/`：`App.kt`（三个 tab 横滑翻页 + 悬浮底栏 + 新建闹钟按钮 + 二级页栈 + 响铃页接管）、`AlarmsScreen.kt`（闹钟页、编辑面板）、
@@ -103,7 +107,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 课表只在内存（`CadenceSchedule`），每次 `sync` 前和回到前台时读今天起 14 天（Cadence 一次最多 8 天，分两段）。接口约定在 Cadence 仓库的 `docs/对外接口.md`，
   manifest 里的 `<queries><provider>` 和 `READ_SCHEDULE` 权限缺一不可。保存「课表」闹钟时没授权就弹权限。
 - **光闹钟联动推的是一串时刻**：`Store.pushLight()` 把接下来 8 次响铃各减提前量 POST 给 HA webhook（`{"linked":true,"times":[秒]}`），HA 自己挑最近一次写进灯。
-  这样手机几天不开 App 灯也照样亮。别改成只推「下一次」。内容没变不重复推。
+  这样手机几天不开 App 灯也照样亮。别改成只推「下一次」。内容没变不重复推（后台复查除外）。
+  时刻表用 `lightTimes()` 算，**包含正在亮的那一次**（开始亮后 40 分钟内）：少了它，响铃后一推送 HA 就会把灯改成下一次、打断日出。
+  正在亮的从 `bird_alarm_light_told`（上次告诉灯的时刻）里找，闹钟被跳过或删掉后也认得出来。
+- **HA 离线时手机直连光闹钟**（`Store.pushDirect` → `writeLightPlan`）：webhook 失败，再探测同一地址的 `/manifest.json` 也不是 200，才走蓝牙。
+  HA 在线时常驻占着灯的蓝牙连接，灯不广播，手机扫不到；HA 掉线后灯才重新广播。写完必须断开，HA 恢复后才连得上。
+  - 协议以 `Workspace/lab/ha-dorm/early-bird-clock/PROTOCOL.md` 为准。只连广播里绑定 ID 与设置一致的灯（宿舍里可能有同款），**握手只能用这个 ID**；
+    仓库是公开的，ID 不写进源码。
+  - 灯里只有一个「日出唤醒」，星期只勾 7 天内同一时刻真正要亮的那几天，手机之后连不上时不该亮的日子也不亮。铃声、音量、持续时间原样写回。
+  - 后台复查用 `AlarmManager` 定时（请求码 1015）、由前台服务 `LightSyncService`（通知 id=`1016`）执行，**两样都不能换成 WorkManager**：
+    ColorOS 冻结后台应用，WorkManager 的任务要等打开 App 才放行；只用广播的话，唤醒 3 秒后又被冻结，蓝牙来不及连（2026-12-25 在 PJZ110 上实测）。
+  - 复查闹钟一次只排一个，由 `pushLight` 结束时排下一个（成功 1 小时、失败 30 分钟、蓝牙写完则赶在那次亮完之后）。提前返回的分支只要还联动着，就要保证有一个在等。
+    重启和覆盖安装后由 `BootReceiver` 在解锁后检查联动开关和地址。启用且地址有效，或有 24 小时内待重试的取消请求时补排。旧地址的待取消记录不进入云备份。服务初始化 Store 时关闭自动同步，由服务负责当轮复查。
+  - 蓝牙直连只支持 Android 12 及以上：更早的系统后台扫描要“始终允许”的定位权限。
+  - 后台触发的重排走 `Store.resync()`：有贪睡在等就不重排闹钟，否则会把贪睡一起撤掉。
 - HA 侧（`Workspace/lab/ha-dorm`）：24 小时内没有要亮的就关掉日出唤醒；开始亮后 40 分钟内不改灯。设备的「时间」是开始变亮的时刻，所以提前量直接减。
 
 ## 其他容易踩的点

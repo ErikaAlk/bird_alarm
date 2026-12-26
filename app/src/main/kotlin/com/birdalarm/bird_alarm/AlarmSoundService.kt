@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -92,6 +91,11 @@ class AlarmSoundService : Service() {
         NativeAlarmPlayer.ensureRingingAsset(this)
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = true))
         NativeAlarmPlayer.start(this)
+        if (!NativeAlarmPlayer.isPlaying()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         // 锁屏/息屏时把主界面(MainActivity, 含 showWhenLocked)带到前台显示全屏
         // 响铃遮罩；亮屏已解锁时不打断用户，只用通知。通知的全屏意图作为兜底。
         if (shouldUseFullScreen(this)) {
@@ -104,21 +108,20 @@ class AlarmSoundService : Service() {
 
     // 贪睡：停掉当前铃声与通知，N 分钟后重新触发响铃。
     private fun snooze() {
+        if (!Permissions.canSchedule(this)) {
+            android.widget.Toast.makeText(this, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         val triggerAt = System.currentTimeMillis() + SNOOZE_MINUTES * 60_000L
         // 先记下贪睡到几点，再停铃：stop() 清 ringing_asset 时界面的监听会在主线程上同步回调，
         // 它据此判断这一轮是贪睡、不重排（没有启用的闹钟时重排会把贪睡一起撤掉）
         nativePrefs(this).edit().putLong(SNOOZE_UNTIL, triggerAt).apply()
-        NativeAlarmPlayer.stop(this)
         armSnooze(this, triggerAt)
+        NativeAlarmPlayer.stop(this)
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(NOTIFICATION_ID)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -134,17 +137,15 @@ class AlarmSoundService : Service() {
         val channelId = CHANNEL_ID
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "鸟瘾闹钟响铃",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "闹钟响铃"
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            notificationManager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            channelId,
+            "鸟瘾闹钟响铃",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "闹钟响铃"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        notificationManager.createNotificationChannel(channel)
 
         // 始终指向 MainActivity：响铃时带 launch_alarm，由应用内响铃页接管。
         val activityIntent = Intent(this, MainActivity::class.java).apply {
@@ -172,13 +173,6 @@ class AlarmSoundService : Service() {
             Intent(this, AlarmSoundService::class.java).setAction(ACTION_SNOOZE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(this, channelId)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-            }
         val contentText =
             if (isRinging) {
                 "正在叫的是“${currentBirdName()}”"
@@ -186,7 +180,7 @@ class AlarmSoundService : Service() {
                 "下一次鸟鸣闹钟已守护"
             }
         val title = if (isRinging) "🐦 鸟瘾闹钟正在响起" else "鸟瘾闹钟已启用"
-        return builder
+        return Notification.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(contentText)

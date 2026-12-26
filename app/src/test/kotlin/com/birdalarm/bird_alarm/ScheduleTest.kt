@@ -14,6 +14,28 @@ import java.time.ZoneId
 
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
+    @Test
+    fun `已续排时拒绝重复广播以及过期的通知操作`() {
+        val first = ms(9, 28, 7, 0)
+        val second = ms(9, 28, 7, 3)
+        assertTrue(matchesAlarm(first, first, first, countdown = false))
+        assertFalse(matchesAlarm(first, second, first + 1, countdown = false))
+        assertFalse(matchesAlarm(second, second, first + 1, countdown = false))
+        assertFalse(matchesAlarm(first, second, first - 1, countdown = true))
+        assertFalse(matchesAlarm(first, first, first, countdown = true))
+        assertTrue(matchesAlarm(second, second, first, countdown = true))
+    }
+
+    @Test
+    fun `年度数据更新移除已撤销的调休并拒绝缺少放假标记的数据`() {
+        val first = LocalDate.parse("2098-01-01")
+        assertTrue(ChinaHolidayData.merge("""{"holiday":{"a":{"date":"2098-01-01","holiday":false}}}"""))
+        assertFalse(ChinaHolidayData.merge("""{"holiday":{"a":{"date":"2098-01-01"}}}"""))
+        assertTrue(ChinaHolidayData.merge("""{"holiday":{"b":{"date":"2098-01-02","holiday":true}}}"""))
+        assertNull(ChinaHolidayData.lookup(first))
+        assertEquals(true, ChinaHolidayData.lookup(first.plusDays(1)))
+    }
+
     private val zone = ZoneId.of("Asia/Shanghai")
 
     // 2026-09-28 周一、09-29 周二、09-30 周三是普通工作日；10-03 是国庆假期
@@ -97,8 +119,10 @@ class ScheduleTest {
         val off = alarm(RepeatRule.Weekdays, LocalTime.of(6, 10), enabled = false, id = "off")
         val upcoming = upcomingOccurrences(listOf(a, b, off), now, count = 3)
         assertEquals(listOf(LocalDateTime.of(2026, 9, 28, 6, 30), LocalDateTime.of(2026, 9, 28, 7, 0), LocalDateTime.of(2026, 9, 29, 7, 0)), upcoming.map { it.first })
-        val skipped = upcomingOccurrences(listOf(a, b), now, skip = LocalDateTime.of(2026, 9, 28, 6, 30), count = 1)
+        val skipped = upcomingOccurrences(listOf(a, b), now, skip = setOf(LocalDateTime.of(2026, 9, 28, 6, 30)), count = 1)
         assertEquals(LocalDateTime.of(2026, 9, 28, 7, 0), skipped.single().first)
+        val both = upcoming.take(2).map { it.first }.toSet()
+        assertEquals(upcoming.last(), upcomingOccurrences(listOf(a, b), now, both, count = 1).single())
     }
 
     @Test

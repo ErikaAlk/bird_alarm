@@ -18,7 +18,15 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- 读 Cadence 课表（早八 / 无早八规则用）。Cadence 定义的 dangerous 权限，装了 Cadence 才有意义。 -->
     <uses-permission android:name="click.erikaalk.cadence.permission.READ_SCHEDULE"/>
+    <!-- HA 离线时用蓝牙直接设置光闹钟（Android 12 及以上） -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <!-- 后台复查光闹钟的前台服务。CHANGE_NETWORK_STATE 让它在没给蓝牙权限时也能启动、推给 HA -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <application
+        android:name=".BirdApplication"
         android:label="鸟瘾闹钟"
         android:icon="@drawable/ic_launcher_bird"
         android:roundIcon="@drawable/ic_launcher_bird"
@@ -57,8 +65,16 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".LightSyncReceiver"
+            android:exported="false" />
+        <service
+            android:name=".LightSyncService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".AlarmSoundService"
             android:directBootAware="true"

@@ -79,9 +79,13 @@ fun BirdAlarmApp() {
             RingScreen(ringing)
         } else {
             val route = stack.lastOrNull()
+            LaunchedEffect(route, pager.settledPage) {
+                Store.stopPreview()
+                if (route == Route.Xeno || pager.settledPage == Tab.Library.ordinal) Store.ensureNames()
+            }
             holder.SaveableStateProvider(route?.name ?: "tabs") {
                 when (route) {
-                    null -> HorizontalPager(pager, beyondViewportPageCount = Tab.entries.size - 1) { page ->
+                    null -> HorizontalPager(pager) { page ->
                         // 既能点底栏也能左右滑动翻页
                         when (Tab.entries[page]) {
                             Tab.Alarms -> AlarmsScreen(TabBottom + CoTokens.Fab.size + N.barPaddingTop) { editing = it.id }

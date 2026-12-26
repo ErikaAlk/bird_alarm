@@ -2,6 +2,7 @@ package com.birdalarm.bird_alarm
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -23,6 +24,10 @@ fun ringablePool(raw: String?, canRead: (String) -> Boolean = { File(it).canRead
 
 object NativeAlarmPlayer {
     private var player: MediaPlayer? = null
+    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(attributes).build()
 
     // 渐响：起始音量与调音步长。起点取 8%——再低在嘈杂环境里等于没响，太高就失去「不吓人」的意义。
     private const val FADE_START_VOLUME = 0.08f
@@ -85,21 +90,11 @@ object NativeAlarmPlayer {
         val assetPath = ensureRingingAsset(appContext)
 
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        @Suppress("DEPRECATION")
-        audioManager.requestAudioFocus(
-            null,
-            AudioManager.STREAM_ALARM,
-            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-        )
+        audioManager.requestAudioFocus(focus)
 
         val mediaPlayer = MediaPlayer()
         try {
-            mediaPlayer.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
+            mediaPlayer.setAudioAttributes(attributes)
             mediaPlayer.isLooping = true
             try {
                 val localFile = File(assetPath)
@@ -107,13 +102,9 @@ object NativeAlarmPlayer {
                     // 下载到本机的鸟鸣是普通文件，按文件路径直接播放。
                     mediaPlayer.setDataSource(localFile.absolutePath)
                 } else {
-                    val descriptor = appContext.assets.openFd(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX))
-                    mediaPlayer.setDataSource(
-                        descriptor.fileDescriptor,
-                        descriptor.startOffset,
-                        descriptor.length
-                    )
-                    descriptor.close()
+                    appContext.assets.openFd(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use { descriptor ->
+                        mediaPlayer.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
+                    }
                 }
             } catch (_: Exception) {
                 try {
@@ -147,6 +138,7 @@ object NativeAlarmPlayer {
             } catch (_: Exception) {
             }
             player = null
+            audioManager.abandonAudioFocusRequest(focus)
             nativePrefs(appContext)
                 .edit()
                 .remove("ringing_asset")
@@ -162,6 +154,7 @@ object NativeAlarmPlayer {
             } catch (_: Exception) {
             }
             release()
+            context.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
         }
         player = null
         nativePrefs(context)

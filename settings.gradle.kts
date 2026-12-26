@@ -15,6 +15,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "bird_alarm"
+includeBuild(generateSequence(rootDir) { it.parentFile }.map { it.resolve("app-cloud-backup/android") }.first { it.isDirectory }) { name = "app-cloud-backup" }
 include(":app")
 
 // 设计库 coloros-ui-kit：界面的唯一设计来源（全局 DESIGN.md 第 1 章），要和 bird_alarm 并排放在 code/ 下。
