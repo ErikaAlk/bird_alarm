@@ -43,8 +43,6 @@ import com.birdalarm.bird_alarm.HapticPattern
 import com.birdalarm.bird_alarm.Haptics
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.hhmm
-import com.birdalarm.bird_alarm.lastOccurrence
-import java.time.LocalDateTime
 import kotlin.math.abs
 
 /** 触发距离取得比较大：半梦半醒时手在屏幕上蹭一下不该把闹钟关掉。别调小。 */
@@ -54,9 +52,12 @@ const val SWIPE_FLING_DP_S = 900f
 enum class Swipe { Dismiss, Snooze, None }
 
 /** 松手时该干什么：上滑（或向上甩）关闭，下滑（或向下甩）贪睡，都不够就弹回。 */
-fun swipeOutcome(dragDp: Float, velocityDpS: Float): Swipe = when {
-    dragDp <= -SWIPE_THRESHOLD_DP || velocityDpS <= -SWIPE_FLING_DP_S -> Swipe.Dismiss
-    dragDp >= SWIPE_THRESHOLD_DP || velocityDpS >= SWIPE_FLING_DP_S -> Swipe.Snooze
+fun swipeOutcome(dragDp: Float, velocityDpS: Float, crossedDuringDrag: Boolean = false): Swipe = when {
+    dragDp <= -SWIPE_THRESHOLD_DP -> Swipe.Dismiss
+    dragDp >= SWIPE_THRESHOLD_DP -> Swipe.Snooze
+    crossedDuringDrag -> Swipe.None
+    dragDp < 0 && velocityDpS <= -SWIPE_FLING_DP_S -> Swipe.Dismiss
+    dragDp > 0 && velocityDpS >= SWIPE_FLING_DP_S -> Swipe.Snooze
     else -> Swipe.None
 }
 
@@ -75,7 +76,7 @@ fun RingScreen(asset: String) {
     val density = LocalDensity.current
     val c = CoTokens.Color
     val sound = remember(asset) { Store.ringingSound(asset) }
-    val label = remember(asset) { lastOccurrence(Store.alarms, LocalDateTime.now())?.label ?: "鸟瘾闹钟" }
+    val label = Store.alarms.firstOrNull { it.id == Store.activeAlarmId }?.label?.ifBlank { null } ?: "鸟瘾闹钟"
     val now by rememberMinuteClock()
     var drag by remember { mutableFloatStateOf(0f) } // dp，向上为负
     var passed by remember { mutableStateOf(false) }
@@ -85,6 +86,8 @@ fun RingScreen(asset: String) {
     fun act(outcome: Swipe) {
         if (fired || outcome == Swipe.None) return
         if (outcome == Swipe.Snooze && !com.birdalarm.bird_alarm.Permissions.canSchedule(context)) {
+            drag = 0f
+            passed = false
             android.widget.Toast.makeText(context, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
             return
         }
@@ -106,11 +109,15 @@ fun RingScreen(asset: String) {
     Box(
         Modifier.fillMaxSize().background(c.bg.current).pointerInput(Unit) {
             val tracker = VelocityTracker()
+            var crossedDuringDrag = false
             detectVerticalDragGestures(
-                onDragStart = { tracker.resetTracking() },
+                onDragStart = {
+                    tracker.resetTracking()
+                    crossedDuringDrag = false
+                },
                 onDragEnd = {
                     val v = with(density) { tracker.calculateVelocity().y.toDp().value }
-                    val outcome = swipeOutcome(drag, v)
+                    val outcome = swipeOutcome(drag, v, crossedDuringDrag)
                     if (outcome == Swipe.None) reset() else act(outcome)
                 },
                 onDragCancel = { reset() },
@@ -119,6 +126,7 @@ fun RingScreen(asset: String) {
                 tracker.addPosition(change.uptimeMillis, change.position)
                 drag += with(density) { amount.toDp().value }
                 val crossed = passedThreshold(drag)
+                if (crossed) crossedDuringDrag = true
                 // 越过 / 退回触发线都震一下：这是盲操时唯一的反馈
                 if (crossed != passed) {
                     passed = crossed

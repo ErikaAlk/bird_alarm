@@ -55,6 +55,7 @@ import click.erikaalk.coloroskit.material.CoPressMask
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.CoTypeStyle
 import click.erikaalk.coloroskit.tokens.Themed
+import com.birdalarm.bird_alarm.Store
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 
@@ -212,7 +213,7 @@ fun IconButton(glyph: Glyph, contentDescription: String, onClick: () -> Unit, ti
 @Composable
 fun rememberMinuteClock(): State<LocalDateTime> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(LocalDateTime.now()) {
+    return produceState(LocalDateTime.now(), Store.calendarVersion) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 value = LocalDateTime.now()

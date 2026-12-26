@@ -34,7 +34,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `AlarmShared.kt`：排程工具函数（`armAlarmAt`、`armNextUpcoming`、「已守护」通知 id=`1011`）和 `AlarmControl`（界面对引擎的全部操作：`schedule`/`cancel`/`stopSound`/`snooze`/`test`/`saveFadeIn`，Flutter 时代是 MethodChannel 的那一串方法）。
     排闹钟只用 `AlarmManager.setAlarmClock` + `setExactAndAllowWhileIdle`，**不挂前台服务**（整夜挂前台是耗电元凶）。
   - `BootReceiver.kt`：收 `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，清掉残留的 `ringing_asset`（本进程正在响就不清，见下），按 `upcoming_triggers` 补排最近一次（`armNextUpcoming`），
-    `snooze_until` 没过就按原请求码 1005 补排贪睡（`armSnooze`，和 `AlarmSoundService.snooze()` 共用）。不起 Store，所以 8 次都过完（关机太久）就只能等打开 App。
+    `snooze_until` 没过就按原请求码 1005 补排贪睡（`armSnooze`，和 `AlarmSoundService.snooze()` 共用）。首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
     **重启后不解锁也能排、能响**（v2.0.3）：`BootReceiver` / `AlarmReceiver` / `AlarmSoundService` 标了 `directBootAware`，引擎 prefs 在设备加密存储（见下）。
     这三个组件和它们调到的代码**只能碰设备加密存储和 APK 里的东西**：`bird_alarm_app`、`filesDir`、`cacheDir` 解锁前都读不到（凭据加密存储），
     下载的鸟鸣也在那里，所以 `ringablePool()` 会跳过读不到的文件、只从内置的里抽。
@@ -119,7 +119,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     ColorOS 冻结后台应用，WorkManager 的任务要等打开 App 才放行；只用广播的话，唤醒 3 秒后又被冻结，蓝牙来不及连（2026-12-25 在 PJZ110 上实测）。
   - 复查闹钟一次只排一个，由 `pushLight` 结束时排下一个（成功 1 小时、失败 30 分钟、蓝牙写完则赶在那次亮完之后）。提前返回的分支只要还联动着，就要保证有一个在等。
     重启和覆盖安装后由 `BootReceiver` 在解锁后检查联动开关和地址。启用且地址有效，或有 24 小时内待重试的取消请求时补排。旧地址的待取消记录不进入云备份。服务初始化 Store 时关闭自动同步，由服务负责当轮复查。
-  - 蓝牙直连只支持 Android 12 及以上：更早的系统后台扫描要“始终允许”的定位权限。
+  - 蓝牙直连只支持 Android 12 及以上。直连写入的日出记录 `KEY_DIRECT` 仅保存在本机。关闭联动时若 HA 离线，按原地址和绑定 ID 核实，再读回灯的时间、星期和启用状态。只取消仍匹配的日出，亮灯期间延后。
   - 后台触发的重排走 `Store.resync()`：有贪睡在等就不重排闹钟，否则会把贪睡一起撤掉。
 - HA 侧（`Workspace/lab/ha-dorm`）：24 小时内没有要亮的就关掉日出唤醒；开始亮后 40 分钟内不改灯。设备的「时间」是开始变亮的时刻，所以提前量直接减。
 

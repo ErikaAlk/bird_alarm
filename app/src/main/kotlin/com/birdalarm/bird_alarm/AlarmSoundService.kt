@@ -19,8 +19,15 @@ class AlarmSoundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_SNOOZE) {
+            if (AlarmControl.ringingAsset(this) == null || intent.data != ringActionUri(this)) {
+                if (armedRunnable == null && AlarmControl.ringingAsset(this) == null) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+        }
         when (intent?.action) {
             ACTION_STOP -> {
+                NativeAlarmPlayer.stop(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -164,13 +171,13 @@ class AlarmSoundService : Service() {
         val stopIntent = PendingIntent.getService(
             this,
             1003,
-            Intent(this, AlarmSoundService::class.java).setAction(ACTION_STOP),
+            Intent(this, AlarmSoundService::class.java).setAction(ACTION_STOP).setData(ringActionUri(this)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val snoozeIntent = PendingIntent.getService(
             this,
             1006,
-            Intent(this, AlarmSoundService::class.java).setAction(ACTION_SNOOZE),
+            Intent(this, AlarmSoundService::class.java).setAction(ACTION_SNOOZE).setData(ringActionUri(this)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val contentText =

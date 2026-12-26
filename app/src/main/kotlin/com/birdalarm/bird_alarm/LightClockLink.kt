@@ -44,7 +44,14 @@ private const val SESSION_TIMEOUT_MS = 90_000L
  * HA 在线时一直占着这盏灯的连接，灯不广播，这里就扫不到它；HA 掉线后灯才重新广播。
  */
 @SuppressLint("MissingPermission")
-suspend fun writeLightPlan(context: Context, bindId: String, plan: LightPlan, stillWanted: () -> Boolean): Unit = coroutineScope {
+suspend fun writeLightPlan(
+    context: Context,
+    bindId: String,
+    plan: LightPlan,
+    expected: LightPlan.On? = null,
+    stillWanted: () -> Boolean,
+): Boolean = coroutineScope {
+    require(plan != LightPlan.Off || expected != null)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) throw LightClockException("需要 Android 12 或更高版本")
     if (Permissions.missingBluetooth(context).isNotEmpty()) throw LightClockException("未开启“附近的设备”权限")
     val adapter = context.getSystemService(BluetoothManager::class.java).adapter ?: throw LightClockException("手机不支持蓝牙")
@@ -58,7 +65,7 @@ suspend fun writeLightPlan(context: Context, bindId: String, plan: LightPlan, st
         link.close()
     }
     try {
-        link.apply(device, plan, stillWanted)
+        link.apply(device, plan, expected, stillWanted)
     } catch (_: ConnectionException) {
         throw LightClockException("与光闹钟的连接中断")
     } catch (_: RequestFailedException) {
@@ -120,20 +127,27 @@ private class LightClockLink(context: Context, private val bindId: String) : Ble
         notify = null
     }
 
-    suspend fun apply(device: BluetoothDevice, plan: LightPlan, stillWanted: () -> Boolean) {
+    suspend fun apply(device: BluetoothDevice, plan: LightPlan, expected: LightPlan.On?, stillWanted: () -> Boolean): Boolean {
         connect(device).retry(3, 200).timeout(CONNECT_TIMEOUT_MS).suspend()
         request(LightProtocol.handshake(bindId), LightProtocol.REPLY_HANDSHAKE)
-        // 灯按自己的时钟亮，每次都对一遍时
-        send(LightProtocol.setTime(LocalDateTime.now())).suspend()
-        delay(WRITE_GAP_MS)
         val current = readSunrise()
-        val target = current.with(plan)
-        if (target != current) {
+        fun checkWritable() {
             if (!stillWanted()) throw LightClockException("设置已更改")
+            if (current.isGlowing(LocalDateTime.now())) throw LightClockException("正在亮灯，稍后再设置")
+        }
+        checkWritable()
+        if (expected == null) {
+            send(LightProtocol.setTime(LocalDateTime.now())).suspend()
+            delay(WRITE_GAP_MS)
+        }
+        val target = if (expected == null || current.matches(expected)) current.with(plan) else current
+        if (target != current) {
+            checkWritable()
             request(LightProtocol.writeSunrise(target), LightProtocol.REPLY_WRITE_SUNRISE)
             if (readSunrise() != target) throw LightClockException("光闹钟没有保存新的设置")
         }
         disconnect().suspend()
+        return target != current
     }
 
     private suspend fun readSunrise(): SunriseAlarm =

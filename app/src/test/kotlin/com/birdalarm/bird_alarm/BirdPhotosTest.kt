@@ -13,6 +13,12 @@ import java.io.IOException
  */
 class BirdPhotosTest {
     @Test
+    fun `同一观察逐张查找授权照片并使用照片署名`() {
+        val result = BirdPhotos.parseINaturalist("""{"results":[{"photos":[{"url":"a"},{"url":"b","license_code":"cc-by","attribution":"Birdwatcher (CC BY)"}]}]}""")
+        assertEquals(BirdPhoto("b", "iNaturalist · Birdwatcher (CC BY)"), result.photo)
+    }
+
+    @Test
     fun `接口返回错误对象时允许重试`() {
         assertEquals(PhotoStatus.Failed, BirdPhotos.parseCommons("""{"error":{"code":"maxlag"}}""").status)
         assertEquals(PhotoStatus.Failed, BirdPhotos.parseINaturalist("""{"error":"busy"}""").status)

@@ -179,7 +179,7 @@ fun armAlarmAt(context: Context, triggerAtMillis: Long) {
         AlarmManager.RTC_WAKEUP, triggerAtMillis, alarmBroadcastPendingIntent(context, 1004, triggerAtMillis)
     )
     schedulePreAlarmCountdown(context, triggerAtMillis)
-    showGuardNotification(context)
+    if (AlarmControl.ringingAsset(context) == null) showGuardNotification(context)
 }
 
 // App 下发的「接下来若干次」发生时刻（逗号分隔的毫秒）。原生据此在每次响铃后/关闭后推进、续排下一次，
@@ -212,39 +212,59 @@ fun armNextUpcoming(context: Context, throughMillis: Long) {
  */
 object AlarmControl {
     const val SOURCES = "upcoming_alarm_ids"
+    private const val ZONE = "upcoming_zone"
+
+    /** 时区变化时保留闹钟的本地日期和时间。贪睡仍使用原来的绝对时刻。 */
+    fun adjustTimeZone(context: Context) {
+        val prefs = nativePrefs(context)
+        val zone = java.time.ZoneId.systemDefault()
+        val previous = prefs.getString(ZONE, null)?.let(java.time.ZoneId::of) ?: return
+        if (previous == zone) return
+        fun convert(at: Long) = millisToLocal(at, previous).epochMillis(zone)
+        val sources = org.json.JSONObject(prefs.getString(SOURCES, "{}")!!)
+        val converted = org.json.JSONObject()
+        val times = readUpcomingTriggers(context).map { at ->
+            val local = convert(at)
+            sources.optStringOrNull(at.toString())?.let { converted.put(local.toString(), it) }
+            local
+        }.distinct().sorted()
+        val skipped = skippedTriggers(context).mapTo(mutableSetOf()) { convert(it).toString() }
+        prefs.edit().putString(ZONE, zone.id)
+            .putString(SOURCES, converted.toString())
+            .putString("upcoming_triggers", times.joinToString(","))
+            .remove("skip_trigger_at").putStringSet(SKIPPED, skipped).apply()
+    }
     const val ACTIVE_ID = "active_alarm_id"
 
     /**
      * 排下一次响铃。不在这里挂前台服务（那会整夜挂前台、是耗电元凶），只排精确闹钟，到点由
      * AlarmReceiver 起前台服务播音。[upcoming] 是「接下来若干次」，响铃后 / 在通知里关掉后原生据此续排。
-     * [pool] 是能离线播放的音库（原生引用路径 → 中文名），响铃那一刻从里面随机抽一只。
+     * 响铃期间可只更新后续时刻，不重复注册已排好的广播。
      */
-    fun schedule(context: Context, upcoming: Map<Long, String>, pool: List<Pair<String, String>>) {
-        saveSoundPool(context, pool)
+    fun schedule(context: Context, upcoming: Map<Long, String>, arm: Boolean) {
         val times = upcoming.keys.sorted()
         nativePrefs(context).edit()
+            .putString(ZONE, java.time.ZoneId.systemDefault().id)
             .putString(SOURCES, org.json.JSONObject(upcoming.mapKeys { it.key.toString() }).toString())
             .putString("upcoming_triggers", times.joinToString(",")).apply()
-        armAlarmAt(context, times.first())
+        if (arm) armAlarmAt(context, times.first())
     }
 
     /** 没有启用的闹钟：撤掉所有排程和相关通知，顺带停掉正在响的。 */
     fun cancel(context: Context) {
-        clearScheduledSystemAlarms(context)
+        cancelRegular(context)
+        cancelSnooze(context)
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(AlarmSoundService.NOTIFICATION_ID)
         stopSound(context)
     }
 
-    private fun clearScheduledSystemAlarms(context: Context) {
+    fun cancelRegular(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1001))
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1004))
-        // 贪睡再排的闹钟(1005)也要取消：否则贪睡后又在 App 里禁用 / 删除闹钟，5 分钟后仍会响
-        cancelSnooze(context)
-        alarmManager.cancel(alarmShowIntent(context))
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))
         // 闹钟被整体取消：清掉「接下来若干次」，免得续排逻辑据陈旧值误排
-        saveUpcomingTriggers(context, "")
+        nativePrefs(context).edit().remove(SOURCES).putString("upcoming_triggers", "").apply()
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(AlarmReceiver.COUNTDOWN_NOTIFICATION_ID)
         notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
@@ -261,7 +281,7 @@ object AlarmControl {
 
     /** 贪睡交给前台服务：停当前铃 + N 分钟后重排。服务此时已在前台运行，startService 即可送达。 */
     fun snooze(context: Context) {
-        context.startService(Intent(context, AlarmSoundService::class.java).setAction(AlarmSoundService.ACTION_SNOOZE))
+        context.startService(Intent(context, AlarmSoundService::class.java).setAction(AlarmSoundService.ACTION_SNOOZE).setData(ringActionUri(context)))
     }
 
     /**
@@ -318,4 +338,9 @@ object AlarmControl {
         }
         editor.apply()
     }
+}
+
+internal fun ringActionUri(context: Context): android.net.Uri {
+    val trigger = nativePrefs(context).getLong("last_trigger_at", 0L)
+    return android.net.Uri.parse("birdalarm://ring/$trigger")
 }

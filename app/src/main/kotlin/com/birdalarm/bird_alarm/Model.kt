@@ -167,6 +167,9 @@ fun BirdAlarm.nextOccurrence(from: LocalDateTime, skip: Set<LocalDateTime> = emp
     return null
 }
 
+/** 已到点的广播可能还在主线程队列中，后台重排应等待接收器消费。 */
+fun awaitingDelivery(first: Long?, now: Long): Boolean = first != null && first > 0 && now - first in 0L..60_000L
+
 /** 同一时刻的两路广播只消费一次，迟到的通知动作不能操作新一轮闹钟。 */
 fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
     at > 0 && at == expected && (if (countdown) at > now else at <= now)

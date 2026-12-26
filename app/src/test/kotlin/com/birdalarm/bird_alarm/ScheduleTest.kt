@@ -15,6 +15,16 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `后台补排保留刚到点的正式闹钟和贪睡`() {
+        val now = ms(9, 28, 7, 0)
+        assertTrue(awaitingDelivery(now, now))
+        assertTrue(awaitingDelivery(now - 60_000, now))
+        assertFalse(awaitingDelivery(now - 60_001, now))
+        assertFalse(awaitingDelivery(now + 1, now))
+        assertFalse(awaitingDelivery(null, now))
+    }
+
+    @Test
     fun `已续排时拒绝重复广播以及过期的通知操作`() {
         val first = ms(9, 28, 7, 0)
         val second = ms(9, 28, 7, 3)
