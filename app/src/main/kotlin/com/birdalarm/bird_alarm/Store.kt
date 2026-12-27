@@ -80,14 +80,14 @@ object Store {
     private const val KEY_FADE = "bird_alarm_fade_in_seconds"
     private const val KEY_LAST_FADE = "bird_alarm_last_fade_in_seconds"
     private const val KEY_API = "bird_alarm_xeno_api_key"
-    private const val KEY_LIGHT = "bird_alarm_light_sync"
-    private const val KEY_WEBHOOK = "bird_alarm_light_webhook"
+    internal const val KEY_LIGHT = "bird_alarm_light_sync"
+    internal const val KEY_WEBHOOK = "bird_alarm_light_webhook"
     const val KEY_UNLINK = "bird_alarm_light_pending_endpoints"
     const val KEY_UNLINK_RETRY = "bird_alarm_light_unlink_retry_until"
     const val KEY_DIRECT = "bird_alarm_direct_plan"
-    private const val KEY_BIND_ID = "bird_alarm_light_bind_id"
+    internal const val KEY_BIND_ID = "bird_alarm_light_bind_id"
     private val LIGHT_RECHECK = Duration.ofHours(1)
-    private const val KEY_LIGHT_TOLD = "bird_alarm_light_told"
+    internal const val KEY_LIGHT_TOLD = "bird_alarm_light_told"
     private val LIGHT_RETRY = Duration.ofMinutes(30)
 
     private lateinit var app: Context
@@ -748,7 +748,7 @@ object Store {
         settings = settings.copy(lightWebhook = endpoint)
         lightStatus = LightStatus(if (endpoint.isEmpty()) "未填写 webhook 地址" else "")
         invalidateLight()
-        prefs.edit().putString(KEY_WEBHOOK, endpoint)
+        prefs.edit().putString(KEY_WEBHOOK, endpoint).remove(KEY_LIGHT_TOLD)
             .saveUnlinks(if (settings.lightSync) pending - endpoint else pending)
         syncLightSettings()
     }
@@ -763,9 +763,11 @@ object Store {
 
     /** [bindId] 已经过 [LightProtocol.normalizeBindId]，空 = 清掉。 */
     fun setLightBindId(bindId: String) {
+        if (settings.lightBindId == bindId) return
         invalidateLight()
         settings = settings.copy(lightBindId = bindId)
-        prefs.edit().putString(KEY_BIND_ID, bindId).apply()
+        lightStatus = LightStatus("")
+        prefs.edit().putString(KEY_BIND_ID, bindId).remove(KEY_LIGHT_TOLD).apply()
         syncLightSettings()
     }
 
