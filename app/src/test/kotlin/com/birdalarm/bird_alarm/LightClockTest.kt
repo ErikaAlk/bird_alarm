@@ -126,6 +126,19 @@ class LightClockTest {
     }
 
     @Test
+    fun `等待 HA 超时期间未写入的时刻不会阻止下一次蓝牙亮灯`() {
+        val first = at(28, 7, 0).epochMillis()
+        val second = at(28, 7, 15).epochMillis()
+        val request = validLightTimes(listOf(first, second), emptyList(), first - 1000)
+        val now = first + 3000
+        val waiting = validLightTimes(request, emptyList(), now)
+        assertEquals(listOf(second), waiting)
+        assertEquals(LightPlan.On(at(28, 7, 15), 1), lightPlan(waiting.map(::millisToLocal), millisToLocal(now)))
+        assertEquals(request, validLightTimes(request, listOf(first), now))
+        assertEquals(listOf(second), validLightTimes(request, emptyList(), first))
+    }
+
+    @Test
     fun `同刻亮灯取最大提前量且尊重停用和单独跳过`() {
         val a = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 0)
         val b = a.copy(id = "b", lightLeadMinutes = 30)

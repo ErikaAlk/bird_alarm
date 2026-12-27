@@ -346,7 +346,10 @@ internal fun upcomingLightTimes(
  * 闹钟响过、被跳过或删掉之后也认得出来。少了它，HA 会立刻把灯改成下一次的时间、打断日出。
  */
 fun lightTimes(upcoming: List<Pair<LocalDateTime, BirdAlarm>>, told: List<Long>, now: Long): List<Long> =
-    told.filter { it <= now && it > now - LIGHT_GLOW_MINUTES * 60_000L } + lightStartTimes(upcoming).filter { it > now }
+    validLightTimes(lightStartTimes(upcoming), told, now)
+
+internal fun validLightTimes(candidates: List<Long>, told: List<Long>, now: Long): List<Long> =
+    told.filter { it <= now && it > now - LIGHT_GLOW_MINUTES * 60_000L } + candidates.filter { it > now }
 
 /** 「7 小时 3 分钟」这样的剩余时间；没有下一次或已过返回 null。只在 App 内显示，不进常驻通知。 */
 fun countdownText(now: LocalDateTime, target: LocalDateTime?): String? {

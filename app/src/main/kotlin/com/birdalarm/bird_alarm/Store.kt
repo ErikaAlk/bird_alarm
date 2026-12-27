@@ -559,11 +559,13 @@ object Store {
             lightStatus = "$hhmm HA 离线，填写光闹钟绑定 ID 后可用蓝牙设置"
             return LIGHT_RECHECK
         }
-        glowEnd(instants, millis)?.let { end ->
+        // 等待 HA 回应期间可能跨过候选时刻。只有之前已推送的时刻才可能正在亮灯。
+        val valid = validLightTimes(instants, lightTold, millis)
+        glowEnd(valid, millis)?.let { end ->
             lightStatus = "$hhmm HA 离线，日出结束后用蓝牙设置"
             return Duration.ofMillis(end - millis).plusMinutes(1)
         }
-        val pending = instants.filter { it > millis }
+        val pending = valid.filter { it > millis }
         val times = pending.map(::millisToLocal)
         val plan = lightPlan(times, now)
         if (plan is LightPlan.Glowing) {
