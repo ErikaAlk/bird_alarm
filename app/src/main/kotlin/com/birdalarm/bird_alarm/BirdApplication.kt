@@ -16,7 +16,7 @@ internal object BirdBackupHooks : BackupHooks {
         val prefs = context.getSharedPreferences("bird_alarm_app", Context.MODE_PRIVATE)
         prefs.getString("bird_alarm_alarms", null)?.let { BirdAlarm.listFromJson(it) }
         val raw = prefs.getString("bird_alarm_library", null) ?: return JSONObject()
-        return recordingBackupInfo(BirdSound.listFromJson(raw), context.dataDir)
+        return recordingBackupInfo(BirdSound.savedLibrary(raw), context.dataDir)
     }
 
     override fun importSecrets(context: Context, secrets: JSONObject) {

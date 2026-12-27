@@ -153,8 +153,10 @@ data class BirdSound(
         }
 
     companion object {
-        fun fromJson(json: JSONObject): BirdSound = BirdSound(
-            id = json.getString("id"),
+        fun fromJson(json: JSONObject): BirdSound = fromJson(json, json.getString("id"))
+
+        private fun fromJson(json: JSONObject, id: String): BirdSound = BirdSound(
+            id = id,
             cnName = json.optStringOrNull("cnName") ?: json.optStringOrNull("enName") ?: "未知鸟种",
             enName = json.optString("enName"),
             sciName = json.optString("sciName"),
@@ -165,6 +167,20 @@ data class BirdSound(
         )
 
         fun listFromJson(raw: String): List<BirdSound> = JSONArray(raw).let { a -> (0 until a.length()).map { fromJson(a.getJSONObject(it)) } }
+
+        // 旧备份恢复时仍须逐条迁移文件路径。加载到界面或生成新备份前才检查自定义音库编号。
+        internal fun savedLibrary(raw: String): List<BirdSound> {
+            val records = JSONArray(raw)
+            val ids = HashSet<String>()
+            return List(records.length()) { index ->
+                val record = records.getJSONObject(index)
+                val id = record.recordId()
+                require(ids.add(id)) { "录音编号重复" }
+                val sound = fromJson(record, id)
+                require(!sound.builtIn) { "录音编号与内置鸟鸣冲突" }
+                sound
+            }
+        }
         fun listToJson(sounds: List<BirdSound>): String = JSONArray(sounds.map { it.toJson() }).toString()
     }
 }
