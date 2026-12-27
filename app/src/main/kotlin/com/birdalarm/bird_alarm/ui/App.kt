@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -76,7 +77,8 @@ fun BirdAlarmApp() {
     Box(Modifier.fillMaxSize().background(CoTokens.Color.bgGrouped.current)) {
         if (ringing != null) {
             // 响铃页盖住整个应用。页面（连同面板、弹出菜单这些独立窗口）先拿出组合，否则会压在响铃页上面点不到
-            RingScreen(ringing)
+            val trigger = Store.ringingTrigger
+            key(trigger) { RingScreen(ringing, trigger) }
         } else {
             val route = stack.lastOrNull()
             LaunchedEffect(route, pager.settledPage) {

@@ -72,7 +72,7 @@ fun passedThreshold(dragDp: Float): Boolean = abs(dragDp) >= SWIPE_THRESHOLD_DP
  * 越过触发线先震一下，松手才执行，中途划回去就取消。按钮保留，睁眼时照常能点。
  */
 @Composable
-fun RingScreen(asset: String) {
+fun RingScreen(asset: String, trigger: Long) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val c = CoTokens.Color
@@ -85,7 +85,7 @@ fun RingScreen(asset: String) {
 
     // 关闭与贪睡各震一种花样：摸黑操作时，震动是唯一能确认「我刚才到底干了什么」的信号
     fun act(outcome: Swipe) {
-        if (fired || outcome == Swipe.None) return
+        if (fired || outcome == Swipe.None || !Store.isCurrentRing(trigger)) return
         if (outcome == Swipe.Snooze && !com.birdalarm.bird_alarm.Permissions.canSchedule(context)) {
             drag = 0f
             passed = false
@@ -98,7 +98,7 @@ fun RingScreen(asset: String) {
             Store.dismissRinging()
         } else {
             Haptics.vibrate(context, HapticPattern.Snooze)
-            Store.snoozeRinging()
+            Store.snoozeRinging(trigger)
         }
     }
 

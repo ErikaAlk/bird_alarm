@@ -91,6 +91,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **必要代价**：App 在前台时锁屏点亮会显示本应用界面。这是全屏响铃与 Live Updates 同时成立的前提，**不要为了「锁屏不显示 App」去掉 `showWhenLocked`**。
 - `targetSdk` 保持 **36**（Live Updates 需要）。`prepareAlarmWindow` 只设 `setShowWhenLocked` / `setTurnScreenOn`，**不要 `requestDismissKeyguard`**（不用解锁就能关 / 贪睡）。
 - **响铃页显示与否只看 `ringing_asset`**：MainActivity 监听这份 prefs（同进程里引擎写入会回调到主线程），有值就显示 `RingScreen`，被清掉（关闭、贪睡、通知里关）就收起。
+  `last_trigger_at` 标识本轮响铃。连续到点时，播放器可以复用同一条鸟鸣，响铃页要重建手势并在操作前核对触发时刻。
   所以不再需要 Flutter 时代的每秒轮询、`consumeLaunchAlarm`、`_lastDismissedAt` 那一套去重。
 - **省电 vs 屏幕常亮**：`prepareAlarmWindow` 会加 `FLAG_KEEP_SCREEN_ON`，配合 `showWhenLocked` 会让本应用整夜强制亮屏（实测整夜掉电 ~50% 的元凶之一）。
   响铃结束必须 `releaseAlarmWindow` 清掉它（`ringing_asset` 变空时自动调，退到后台时再兜一次）。**只清这两个 flag，绝不动 `setShowWhenLocked` / `setTurnScreenOn`**，

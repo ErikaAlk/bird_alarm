@@ -269,6 +269,7 @@ object AlarmControl {
             .saveSkipped(remapTriggerIds(skipped, ::convert))
     }
     const val ACTIVE_ID = "active_alarm_id"
+    const val LAST_TRIGGER = "last_trigger_at"
 
     /**
      * 排下一次响铃。不在这里挂前台服务（那会整夜挂前台、是耗电元凶），只排精确闹钟，到点由
@@ -315,8 +316,8 @@ object AlarmControl {
     }
 
     /** 贪睡交给前台服务：停当前铃 + N 分钟后重排。服务此时已在前台运行，startService 即可送达。 */
-    fun snooze(context: Context) {
-        context.startService(Intent(context, AlarmSoundService::class.java).setAction(AlarmSoundService.ACTION_SNOOZE).setData(ringActionUri(context)))
+    fun snooze(context: Context, trigger: Long) {
+        context.startService(Intent(context, AlarmSoundService::class.java).setAction(AlarmSoundService.ACTION_SNOOZE).setData(ringActionUri(trigger)))
     }
 
     /**
@@ -382,7 +383,9 @@ object AlarmControl {
     }
 }
 
-internal fun ringActionUri(context: Context): android.net.Uri {
-    val trigger = nativePrefs(context).getLong("last_trigger_at", 0L)
-    return android.net.Uri.parse("birdalarm://ring/$trigger")
-}
+internal fun ringActionUri(context: Context) = ringActionUri(nativePrefs(context).getLong(AlarmControl.LAST_TRIGGER, 0L))
+
+private fun ringActionUri(trigger: Long) = android.net.Uri.parse("birdalarm://ring/$trigger")
+
+internal fun matchesRingingRound(trigger: Long, current: Long, asset: String?): Boolean =
+    asset != null && trigger > 0 && trigger == current

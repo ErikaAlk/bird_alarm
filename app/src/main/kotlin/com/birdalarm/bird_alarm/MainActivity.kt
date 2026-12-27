@@ -30,7 +30,9 @@ class MainActivity : ComponentActivity() {
     // 同一进程里 AlarmReceiver / AlarmSoundService 写 prefs 会回调到这里（主线程）。
     // SharedPreferences 只弱引用监听器，所以放在字段里
     private val ringingListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-        if (key == null || key == "ringing_asset" || key == AlarmControl.ACTIVE_ID) Store.onRinging(prefs.getString("ringing_asset", null))
+        if (key == null || key == "ringing_asset" || key == AlarmControl.ACTIVE_ID || key == AlarmControl.LAST_TRIGGER) {
+            Store.onRinging(prefs.getString("ringing_asset", null))
+        }
         if (key == AlarmControl.SKIPPED_IDS || key == AlarmControl.SKIPPED || key == AlarmSoundService.SNOOZE_UNTIL) {
             Store.onTimingChanged()
         }

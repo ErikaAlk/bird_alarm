@@ -81,7 +81,7 @@ class AlarmSoundService : Service() {
         val prefs = nativePrefs(this)
         val fullScreen = if (!wakeRequested) {
             val editor = prefs.edit().putBoolean("launch_alarm", true)
-            if (!keepTrigger) editor.putLong("last_trigger_at", System.currentTimeMillis())
+            if (!keepTrigger) editor.putLong(AlarmControl.LAST_TRIGGER, System.currentTimeMillis())
             editor.apply()
             prepareAlarmWake(this, "bird_alarm:service_wake", postingNotification = true)
         } else false

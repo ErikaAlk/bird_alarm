@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import click.erikaalk.coloroskit.components.CoSnackBarState
@@ -116,6 +117,8 @@ object Store {
     var ringingAsset by mutableStateOf<String?>(null)
         private set
     var activeAlarmId by mutableStateOf<String?>(null)
+        private set
+    var ringingTrigger by mutableLongStateOf(0L)
         private set
     /** 课表或节假日数据变了就加一，界面据此重算「距离下次响铃」。 */
     var calendarVersion by mutableIntStateOf(0)
@@ -601,7 +604,9 @@ object Store {
 
     /** MainActivity 监听原生 prefs 的 ringing_asset 后调这里。一轮响铃结束（关闭 / 通知里关掉）后重排。 */
     fun onRinging(asset: String?) {
-        activeAlarmId = nativePrefs(app).getString(AlarmControl.ACTIVE_ID, null)
+        val prefs = nativePrefs(app)
+        activeAlarmId = prefs.getString(AlarmControl.ACTIVE_ID, null)
+        ringingTrigger = prefs.getLong(AlarmControl.LAST_TRIGGER, 0L)
         val wasRinging = ringingAsset != null
         ringingAsset = asset
         if (asset != null) {
@@ -613,9 +618,13 @@ object Store {
         if (!AlarmControl.snoozePending(app)) sync()
     }
 
+    fun isCurrentRing(trigger: Long) = matchesRingingRound(
+        trigger, nativePrefs(app).getLong(AlarmControl.LAST_TRIGGER, 0L), AlarmControl.ringingAsset(app),
+    )
+
     fun dismissRinging() = AlarmControl.stopSound(app)
 
-    fun snoozeRinging() = AlarmControl.snooze(app)
+    fun snoozeRinging(trigger: Long) = AlarmControl.snooze(app, trigger)
 
     /** 正在叫的那只鸟：原生记的是路径，按路径对回音库；Flutter 版留下的旧路径按文件名对。 */
     fun ringingSound(asset: String): BirdSound {
