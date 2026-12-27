@@ -252,7 +252,7 @@ fun nextEnabledOccurrence(
 
 /**
  * 接下来若干次（跨所有启用的闹钟）的响铃，升序。下发给原生：每次响铃后 / 在通知里关掉后，
- * 原生据此续排下一次，不用打开 App；光闹钟也按它推亮灯时刻。
+ * 原生据此续排下一次，不用打开 App。
  */
 fun upcomingOccurrences(
     alarms: List<BirdAlarm>, now: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
@@ -332,6 +332,14 @@ fun lastOccurrence(alarms: List<BirdAlarm>, now: LocalDateTime): BirdAlarm? =
 /** 每次响铃对应的光闹钟开始亮的时刻：响铃时间减去该闹钟的提前量，去重、升序。 */
 fun lightStartTimes(occurrences: List<Pair<LocalDateTime, BirdAlarm>>, zone: ZoneId = ZoneId.systemDefault()): List<Long> =
     occurrences.map { (at, alarm) -> at.epochMillis(zone) - alarm.lightLeadMinutes * 60_000L }.distinct().sorted()
+
+internal fun upcomingLightTimes(
+    alarms: List<BirdAlarm>, skip: Map<Long, Set<String>>, told: List<Long>, now: Long,
+): List<Long> {
+    val groups = upcomingGroups(alarms, millisToLocal(now), skip, nowMillis = now)
+    val earliest = groups.map { (time, group) -> time to group.maxBy { it.lightLeadMinutes } }
+    return lightTimes(earliest, told, now)
+}
 
 /**
  * 推给光闹钟的亮灯时刻：还没到的几次，外加正在亮的那一次。正在亮的从 [told]（上次告诉灯的时刻）里找，

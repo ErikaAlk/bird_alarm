@@ -126,6 +126,21 @@ class LightClockTest {
     }
 
     @Test
+    fun `同刻亮灯取最大提前量且尊重停用和单独跳过`() {
+        val a = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 0)
+        val b = a.copy(id = "b", lightLeadMinutes = 30)
+        val now = at(28, 6, 0).epochMillis()
+        val ring = at(28, 7, 0).epochMillis()
+        val early = at(28, 6, 30).epochMillis()
+        val times = upcomingLightTimes(listOf(a, b), emptyMap(), emptyList(), now)
+        assertEquals(early, times.first())
+        assertEquals(times, upcomingLightTimes(listOf(b, a), emptyMap(), emptyList(), now))
+        assertEquals(ring, upcomingLightTimes(listOf(a, b), mapOf(ring to setOf("b")), emptyList(), now).first())
+        assertEquals(ring, upcomingLightTimes(listOf(a, b.copy(enabled = false)), emptyMap(), emptyList(), now).first())
+        assertEquals(listOf("a", "b"), regularQueue(listOf(a, b), now, emptyMap(), null, emptySet()).getValue(ring).toList())
+    }
+
+    @Test
     fun `正在亮的那一次留在时刻表里，闹钟响过或删掉都一样`() {
         val alarm = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 10)
         val told = listOf(at(28, 6, 50), at(29, 6, 50))

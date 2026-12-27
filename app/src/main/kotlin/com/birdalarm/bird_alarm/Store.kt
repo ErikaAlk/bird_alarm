@@ -481,8 +481,7 @@ object Store {
             return@withLock
         }
         val millis = System.currentTimeMillis()
-        val now = millisToLocal(millis)
-        val times = lightTimes(upcomingOccurrences(alarms, now, skipped(), nowMillis = millis), lightTold, millis)
+        val times = upcomingLightTimes(alarms, skipped(), lightTold, millis)
         val body = JSONObject().put("linked", linked).put("times", JSONArray(times.map { it / 1000 })).toString()
         val request = url to body
         if (!force && request == lastLightPush) return@withLock
