@@ -86,12 +86,26 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
     val now by rememberMinuteClock()
     // 按响铃时间排；时间相同按 id（创建先后）
     val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
+    val switchLabels = remember(alarms) {
+        buildMap {
+            alarms.groupBy { alarm ->
+                val times = if (alarm.rule == RepeatRule.ClassSchedule) {
+                    "早八 ${alarm.time.hhmm()}，无早八 ${alarm.noEarlyTime.hhmm()}"
+                } else alarm.time.hhmm()
+                "$times，${repeatText(alarm)}，${alarm.label}闹钟"
+            }.forEach { (label, group) ->
+                group.forEachIndexed { index, alarm ->
+                    put(alarm.id, if (group.size == 1) label else "$label，第 ${index + 1} 个")
+                }
+            }
+        }
+    }
     val status = remember(now, Store.alarms, Store.calendarVersion) { Store.nextRingStatus() }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") { StatusLine(status) }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         items(alarms, key = { it.id }) { alarm ->
-            AlarmCard(alarm, onEdit)
+            AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit)
             Spacer(Modifier.height(AlarmCardGap))
         }
     }
@@ -102,7 +116,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
  * 删除走**长按**弹出菜单或编辑面板里的删除，**别做成左滑**：整页要留给左右滑动切页，左滑删除会抢手势。
  */
 @Composable
-private fun AlarmCard(alarm: BirdAlarm, onEdit: (BirdAlarm) -> Unit) {
+private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val meta = buildList {
         add(repeatText(alarm))
@@ -121,7 +135,7 @@ private fun AlarmCard(alarm: BirdAlarm, onEdit: (BirdAlarm) -> Unit) {
             }
             Spacer(Modifier.size(L.switchGap))
             CoSwitch(alarm.enabled, { Store.setEnabled(alarm.id, it) }, Modifier.semantics {
-                contentDescription = "${alarm.time.hhmm()} ${alarm.label} 闹钟"
+                contentDescription = switchLabel
                 onClick(if (alarm.enabled) "关闭闹钟" else "启用闹钟") {
                     Store.setEnabled(alarm.id, !alarm.enabled)
                     true
@@ -150,6 +164,8 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
     var days by rememberSaveable { mutableStateOf(existing?.repeatDays?.toList().orEmpty()) }
     var lead by rememberSaveable { mutableIntStateOf(existing?.lightLeadMinutes ?: BirdAlarm.DEFAULT_LIGHT_LEAD) }
     var label by rememberSaveable { mutableStateOf(existing?.label ?: BirdAlarm.DEFAULT_LABEL) }
+    fun time() = LocalTime.of(hour, minute)
+    fun noEarlyTime() = LocalTime.of(noEarlyHour, noEarlyMinute)
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
@@ -160,20 +176,20 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
                 onSaved(
                     BirdAlarm(
                         id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
-                        time = LocalTime.of(hour, minute),
+                        time = time(),
                         repeatDays = days.toSet(),
                         rule = rule,
                         enabled = existing?.enabled ?: true,
                         label = label.trim().ifEmpty { BirdAlarm.DEFAULT_LABEL },
                         lightLeadMinutes = lead,
-                        noEarlyTime = LocalTime.of(noEarlyHour, noEarlyMinute),
+                        noEarlyTime = noEarlyTime(),
                     ),
                 )
                 close()
             }),
         )
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = L.listBottomPadding)) {
-            // 时间直接用滚轮，少一次弹窗。「课表」一个闹钟两个时间：早八那天响左边，其余工作日响右边
+            // 课表闹钟分别设置有早八和无早八的时间。
             if (rule == RepeatRule.ClassSchedule) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = L.cardMarginH)) {
                     TimeWheel("早八", hour, minute, { hour = it }, { minute = it }, Modifier.weight(1f))
@@ -190,7 +206,7 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
                     WeekdayPicker(days.toSet()) { days = it.sorted() }
                 }
                 Spacer(Modifier.height(L.paddingV))
-                RowText(metaText(listOf(ruleDetail(rule, days.toSet()))))
+                RowText(metaText(listOf(ruleDetail(rule, days.toSet(), time(), noEarlyTime()))), maxLines = Int.MAX_VALUE)
             }
             if (Store.settings.lightSync) {
                 Spacer(Modifier.height(L.groupTop))
@@ -223,11 +239,11 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
  * 重复规则下面那一行：自定义规则写当前选了哪几天；其余三个并列选项各写一句差异（DESIGN §9）。
  * 「课表」是新概念，只在这里说一次。
  */
-private fun ruleDetail(rule: RepeatRule, days: Set<Int>): String = when (rule) {
+private fun ruleDetail(rule: RepeatRule, days: Set<Int>, time: LocalTime, noEarlyTime: LocalTime): String = when (rule) {
     RepeatRule.Weekdays -> weekdaysText(days)
     RepeatRule.ChinaWorkdays -> "周末和法定节假日不响，调休补班日照常响"
     RepeatRule.ChinaHolidays -> "周末和法定节假日响，调休补班日不响"
-    RepeatRule.ClassSchedule -> "早八那天响左边，其余工作日响右边，读不到课表时按早八"
+    RepeatRule.ClassSchedule -> "有早八时 ${time.hhmm()} 响，其余工作日 ${noEarlyTime.hhmm()} 响。读不到课表时，工作日按早八时间响。"
 }
 
 @Composable
