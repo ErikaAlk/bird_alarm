@@ -195,14 +195,19 @@ fun upcomingOccurrences(
     alarms: List<BirdAlarm>, now: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
     count: Int = 8, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = now.epochMillis(zone),
 ): List<Pair<LocalDateTime, BirdAlarm>> {
+    if (count <= 0) return emptyList()
+    val enabled = alarms.filter { it.enabled }
+    val candidates = enabled.map { it.nextOccurrence(now, skip, zone, nowMillis) }.toMutableList()
     val result = ArrayList<Pair<LocalDateTime, BirdAlarm>>()
-    var cursor = now
-    var after = nowMillis
-    repeat(count) {
-        val next = nextEnabledOccurrence(alarms, cursor, skip, zone, after) ?: return result
-        result += next
-        cursor = next.first
-        after = cursor.epochMillis(zone)
+    while (result.size < count) {
+        val next = candidates.minWithOrNull(nullsLast<LocalDateTime>()) ?: break
+        // 同时响铃沿用列表中第一个闹钟的标签，只推进本轮到点的闹钟。
+        result += next to enabled[candidates.indexOf(next)]
+        if (result.size == count) break
+        val after = next.epochMillis(zone)
+        for (i in candidates.indices) {
+            if (candidates[i] == next) candidates[i] = enabled[i].nextOccurrence(next, skip, zone, after)
+        }
     }
     return result
 }
