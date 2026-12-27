@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 class AlarmSoundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var armedRunnable: Runnable? = null
+    private var testWakeLock: PowerManager.WakeLock? = null
     private var playingTrigger = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -98,6 +100,8 @@ class AlarmSoundService : Service() {
     private fun clearTest() {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
+        testWakeLock?.let { if (it.isHeld) it.release() }
+        testWakeLock = null
         testAt = 0L
         nativePrefs(this).edit().remove(TEST_DEADLINE).apply()
     }
@@ -107,6 +111,14 @@ class AlarmSoundService : Service() {
         nativePrefs(this).edit().putLong(TEST_DEADLINE, triggerAtMillis).apply()
         val delay = (triggerAtMillis - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = false, triggerAtMillis = System.currentTimeMillis() + delay))
+        // Handler 的计时在深度睡眠时暂停。只在测试倒计时期间保持处理器运行，屏幕仍可熄灭。
+        if (delay > 0L) {
+            testWakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bird_alarm:test_countdown").apply {
+                    setReferenceCounted(false)
+                    acquire(delay.coerceAtMost(TEST_DURATION) + 1_000L)
+                }
+        }
         armedRunnable = Runnable {
             if (AlarmControl.ringingAsset(this) == null) ring() else clearTest()
         }
@@ -114,7 +126,6 @@ class AlarmSoundService : Service() {
     }
 
     private fun ring(keepTrigger: Boolean = false, wakeRequested: Boolean = false) {
-        clearTest()
         val prefs = nativePrefs(this)
         val fullScreen = if (!wakeRequested) {
             val editor = prefs.edit().putBoolean("launch_alarm", true)
@@ -122,6 +133,7 @@ class AlarmSoundService : Service() {
             editor.apply()
             prepareAlarmWake(this, "bird_alarm:service_wake", postingNotification = true)
         } else false
+        clearTest()
         // 先确定本轮鸟鸣，确保通知能显示正确鸟名（通知在播放器启动前就要构建）。
         NativeAlarmPlayer.ensureRingingAsset(this)
         playingTrigger = prefs.getLong(AlarmControl.LAST_TRIGGER, 0L)

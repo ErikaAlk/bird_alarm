@@ -301,8 +301,10 @@ object Store {
 
     private fun persistAlarms(previous: BirdAlarm?) {
         lightRevision++
-        val source = nativePrefs(app).getString(AlarmControl.ACTIVE_ID, null)
-        if (source != null && AlarmControl.snoozePending(app) && alarms.none { it.id == source && it.enabled }) {
+        val engine = nativePrefs(app)
+        val source = engine.getString(AlarmControl.ACTIVE_ID, null)
+        // 贪睡到点后广播可能仍在排队，直到接收到广播或取消时才清除记录。
+        if (source != null && engine.contains(AlarmSoundService.SNOOZE_UNTIL) && alarms.none { it.id == source && it.enabled }) {
             cancelSnooze(app)
         }
         prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(alarms)).apply()
