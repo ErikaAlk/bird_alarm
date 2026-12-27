@@ -12,10 +12,10 @@ import android.os.Build
 // Live Update（状态栏胶囊 / 锁屏常驻），下完自动收起。通知 id 与闹钟那几条（1001 响铃、
 // 1010 倒计时、1011 已守护）错开，互不覆盖。
 class DownloadNotifier(private val context: Context) {
-    private companion object {
+    companion object {
         const val CHANNEL_ID = "bird_alarm_download"
-        const val NOTIFICATION_ID = 1013
-        const val CONTENT_REQUEST_CODE = 1014
+        private const val NOTIFICATION_ID = 1013
+        private const val CONTENT_REQUEST_CODE = 1014
     }
 
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
