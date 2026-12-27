@@ -12,6 +12,26 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 
+/** 一个应用进程共用一个实例。首次处理录音时清理上一进程留下的工作文件。 */
+internal class AudioWorkspace(cache: File) {
+    private val directory = File(cache, "audio-work")
+    private val initialized by lazy {
+        java.nio.file.Files.createDirectories(directory.toPath())
+        java.nio.file.Files.newDirectoryStream(directory.toPath()).use { entries ->
+            for (file in entries) {
+                if (java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    java.nio.file.Files.deleteIfExists(file)
+                }
+            }
+        }
+        directory
+    }
+
+    fun directory(): File = initialized.also {
+        if (!it.isDirectory) java.nio.file.Files.createDirectories(it.toPath())
+    }
+}
+
 /** 下载完成后到转码启动之前也可能出错，原始文件始终由下载任务清理。 */
 internal inline fun <T> withAudioSource(directory: File, use: (File) -> T): T {
     val source = File.createTempFile("source-", ".mp3", directory)

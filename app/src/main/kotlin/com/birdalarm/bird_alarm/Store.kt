@@ -788,6 +788,8 @@ object Store {
         persistLibrary()
     }
 
+    private val audioWorkspace by lazy { AudioWorkspace(app.cacheDir) }
+
     /** 导入本地音频：拷一份进 App 私有目录（选择器给的 content:// 过后可能就读不到了）。 */
     fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
         if (replacingId != null && replacingId in downloads) return@launch
@@ -805,7 +807,7 @@ object Store {
                 val id = "local-${java.util.UUID.randomUUID()}"
                 val ext = display.substringAfterLast('.', "").takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) }
                 val file = File(soundsDir(), if (ext != null) "$id.$ext" else id)
-                val pending = File.createTempFile("import-", ".part", app.cacheDir)
+                val pending = File.createTempFile("import-", ".part", audioWorkspace.directory())
                 try {
                     checkNotNull(app.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
                         .use { input -> pending.outputStream().use { input.copyTo(it) } }
@@ -957,7 +959,7 @@ object Store {
             var lastPercent = -1
             var lastAt = 0L
             val path = withContext(Dispatchers.IO) {
-                withAudioSource(app.cacheDir) { raw ->
+                withAudioSource(audioWorkspace.directory()) { raw ->
                     Http.download(url, raw) { done, total ->
                         if (total <= 0) return@download
                         val percent = (done * 100 / total).toInt()
@@ -1014,7 +1016,7 @@ object Store {
     }
 
     private fun prepareRecording(source: File, id: String): String {
-        val target = File.createTempFile("recording-", ".m4a", app.cacheDir)
+        val target = File.createTempFile("recording-", ".m4a", source.parentFile)
         try {
             AudioTranscoder.transcode(source.path, target.path, 2.5f)
             val directory = soundsDir()
