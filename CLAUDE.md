@@ -31,7 +31,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 单 Activity + Compose 界面 + 原生闹钟引擎（沿用 1.x 的 Kotlin 引擎，没重写）。
 
 - **引擎是闹钟的真正执行者**，App 关闭也能响：
-  - `AlarmShared.kt`：排程工具函数（`armAlarmAt`、`armNextUpcoming`、「已守护」通知 id=`1011`）和 `AlarmControl`（界面对引擎的全部操作：`schedule`/`cancel`/`stopSound`/`snooze`/`test`/`saveFadeIn`，Flutter 时代是 MethodChannel 的那一串方法）。
+  - `AlarmShared.kt`：排程工具函数（`armAlarmAt`、`armNextUpcoming`、「已守护」通知 id=`1011`）和 `AlarmControl`（界面对引擎的全部操作：`schedule`/`cancel`/`stopSound`/`snooze`/`test`/`editFadeIn`，Flutter 时代是 MethodChannel 的那一串方法）。
     排闹钟只用 `AlarmManager.setAlarmClock` + `setExactAndAllowWhileIdle`，**不挂前台服务**（整夜挂前台是耗电元凶）。
   - `BootReceiver.kt`：收 `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，按 `upcoming_triggers` 补排最近一次（`armNextUpcoming`），
     `restoreSnooze` 用广播请求码 1005 恢复贪睡。正式闹钟和贪睡分别使用查看入口 1001、1018。只有系统下一次闹钟的时刻及入口均匹配且尚未到点时才复用。正式闹钟还要排除同刻的旧版贪睡。仅贪睡到点时保留后面的正式广播和倒计时。
@@ -151,7 +151,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 其他容易踩的点
 
-- **响铃相关设置必须落到原生 prefs**：渐响这类设置由 `Store.setFadeIn` 经 `AlarmControl.saveFadeIn` 写进 `bird_alarm_native`，别指望响铃时回头问界面要。
+- **响铃相关设置必须落到原生 prefs**：`Store` 经 `AlarmControl.editFadeIn` 写入 `bird_alarm_native`。调整渐响时在后台依次确认应用设置和引擎副本保存成功，关闭时同时记住上次时长。
 - **响铃通知先定鸟再建通知**：`ring()` 里先 `ensureRingingAsset()` 再 `buildNotification`，否则通知里鸟名会回退成「鸟鸣」。
 - **节假日在线获取**：timor.tech 按年缓存。启动、返回前台和补排正式队列时按七天有效期检查当年和次年，合并进行中的请求。先用本地数据排程，在线数据变化后重算。内置表只到 2026，跨年靠在线。
 - **Live Updates**：用 extra 字符串 `android.requestPromotedOngoing`，在「即将响铃」倒计时、「正在响铃」和「下载进度」上提级；守护态通知是普通通知、没有关闭键。

@@ -439,9 +439,8 @@ object AlarmControl {
     }
 
     /** 渐响时长写进原生 prefs：响铃那一刻 App 可能没在跑，不能指望响铃时回头问界面要。 */
-    fun saveFadeIn(context: Context, seconds: Int) {
-        nativePrefs(context).edit().putInt("fade_in_seconds", seconds.coerceIn(0, 300)).apply()
-    }
+    fun editFadeIn(context: Context, seconds: Int) =
+        nativePrefs(context).edit().putInt("fade_in_seconds", seconds.coerceIn(0, 300))
 
     fun saveSoundPool(context: Context, pool: List<Pair<String, String>>) {
         val editor = nativePrefs(context).edit()
