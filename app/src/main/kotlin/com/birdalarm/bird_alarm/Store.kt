@@ -758,8 +758,15 @@ object Store {
     }
 
     /** 导入本地音频：拷一份进 App 私有目录（选择器给的 content:// 过后可能就读不到了）。 */
-    fun importAudio(uri: Uri) = scope.launch {
+    fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
+        if (replacingId != null && replacingId in downloads) return@launch
+        if (replacingId != null) downloads = downloads + (replacingId to null)
         try {
+            val previous = replacingId?.let { id ->
+                checkNotNull(library.firstOrNull { it.id == id && id.startsWith("local-") && it.localPath != null }) {
+                    "未找到原录音"
+                }
+            }
             val sound = withContext(Dispatchers.IO) {
                 val display = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "本地音频"
@@ -770,17 +777,25 @@ object Store {
                 try {
                     checkNotNull(app.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
                         .use { input -> pending.outputStream().use { input.copyTo(it) } }
+                    if (previous != null) {
+                        check(!readableRecording(checkNotNull(previous.localPath))) { "原录音已恢复，可以直接试听" }
+                    }
                     publishAudio(pending, file)
                 } finally {
                     pending.delete()
                 }
                 val name = display.substringBeforeLast('.')
-                BirdSound(id, name, name, "", "用户上传", localPath = file.absolutePath)
+                BirdSound(replacingId ?: id, name, name, "", "用户上传", localPath = file.absolutePath)
             }
-            addSound(sound)
+            if (previous == null) addSound(sound) else {
+                library = library.map { if (it.id == previous.id) sound else it }
+                persistLibrary()
+            }
             toast("已导入“${sound.cnName}”")
         } catch (e: Exception) {
             toast("导入失败：${e.userMessage()}")
+        } finally {
+            if (replacingId != null) downloads = downloads - replacingId
         }
     }
 

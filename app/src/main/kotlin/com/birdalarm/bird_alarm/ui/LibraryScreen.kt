@@ -92,11 +92,23 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
     val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { Store.importAudio(it) } }
+    var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingAudio by rememberSaveable { mutableStateOf(false) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { Store.importAudio(it, replacingId) }
+        replacingId = null
+        choosingAudio = false
+    }
+    fun chooseAudio(id: String?) {
+        if (choosingAudio) return
+        choosingAudio = true
+        replacingId = id
+        importer.launch(arrayOf("audio/*"))
+    }
     BirdPage(
         "鸟鸣",
         bottomExtra = bottomExtra,
-        actions = listOf(CoBarAction("导入本地音频", { importer.launch(arrayOf("audio/*")) }, icon = { GlyphIcon(Glyph.Import, it) })),
+        actions = listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),
     ) {
         // 搜索框放最上面。不输入就什么都不列（见 Store.filterNames）
         item(key = "search") {
@@ -124,7 +136,10 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
         groupGap("xenoGap")
         item(key = "xeno") { CoListItem("xeno-canto 高级查询", CoCardPosition.Full, trailing = CoTrailing.Arrow, onClick = onOpenXeno) }
         item(key = "libraryTitle") { CoCategoryTitle("音库") }
-        itemsIndexed(library, key = { _, s -> "lib:" + s.id }) { i, sound -> SoundRow(sound, positionOf(i, library.size)) }
+        itemsIndexed(library, key = { _, s -> "lib:" + s.id }) { i, sound ->
+            val replace = sound.localMissing && sound.id.startsWith("local-")
+            SoundRow(sound, positionOf(i, library.size), onReplace = if (replace) ({ chooseAudio(sound.id) }) else null)
+        }
         item(key = "libraryFooter") { Footer("${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
     }
 }
@@ -169,9 +184,14 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
 
 /** 音库 / 搜索结果里的一条鸟鸣：点按试听；只能在线播放的可以下载到本机（下载后才进闹钟的抽取池）。 */
 @Composable
-fun SoundRow(sound: BirdSound, position: CoCardPosition, onAdd: ((BirdSound) -> Unit)? = null) {
+fun SoundRow(
+    sound: BirdSound,
+    position: CoCardPosition,
+    onAdd: ((BirdSound) -> Unit)? = null,
+    onReplace: (() -> Unit)? = null,
+) {
     val downloading = isDownloading(sound.id)
-    CoCardRow(position, onClick = { Store.togglePreview(sound) }, enabled = sound.playable) {
+    CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound) }, enabled = sound.playable || (onReplace != null && !downloading)) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
             RowText(metaText(listOf(sound.enName, sound.sciName)), maxLines = 1)
@@ -180,6 +200,7 @@ fun SoundRow(sound: BirdSound, position: CoCardPosition, onAdd: ((BirdSound) -> 
         if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
+            onReplace != null -> IconButton(Glyph.Import, "重新选择音频", onReplace)
             sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
         }
         if (sound.playable) PlayState(Store.previewing == sound.id)
