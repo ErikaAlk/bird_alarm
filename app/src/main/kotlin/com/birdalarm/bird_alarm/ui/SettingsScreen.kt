@@ -48,6 +48,7 @@ import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
+import com.birdalarm.bird_alarm.AlarmControl
 import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.Http
 import com.birdalarm.bird_alarm.AlarmSoundService
@@ -133,6 +134,10 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
                 row { p -> CoListItem("权限自检", p, trailing = CoTrailing.Arrow, onClick = onOpenPermissions) }
                 row { p ->
                     val at = AlarmSoundService.testAt
+                    if (at == 0L && rememberMinuteValue { AlarmControl.snoozePending(context) }.value) {
+                        CoListItem("测试闹钟", p, summary = "贪睡中，结束后可运行测试", enabled = false)
+                        return@row
+                    }
                     val summary = if (at == 0L) "10 秒后响一次" else produceState("即将响铃", at) {
                         while (true) {
                             val left = at - android.os.SystemClock.elapsedRealtime()
