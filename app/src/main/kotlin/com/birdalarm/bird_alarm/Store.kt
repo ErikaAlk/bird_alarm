@@ -682,8 +682,11 @@ object Store {
     }
 
     fun setApiKey(key: String) {
-        settings = settings.copy(xenoApiKey = key.trim())
-        prefs.edit().putString(KEY_API, key.trim()).apply()
+        val value = key.trim()
+        if (value == settings.xenoApiKey) return
+        cancelSearch()
+        settings = settings.copy(xenoApiKey = value)
+        prefs.edit().putString(KEY_API, value).apply()
     }
 
     fun invalidateLight() {
@@ -852,7 +855,7 @@ object Store {
         }
     }
 
-    private fun cancelSearch() {
+    fun cancelSearch() {
         searchJob?.cancel()
         searchJob = null
     }
