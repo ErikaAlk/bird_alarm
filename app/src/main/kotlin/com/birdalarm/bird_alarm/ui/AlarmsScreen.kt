@@ -136,7 +136,10 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
             }
         } else if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         items(alarms, key = { it.id }) { alarm ->
-            AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit)
+            AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit) { enabled ->
+                Store.setEnabled(alarm.id, enabled)
+                if (enabled && alarm.rule == RepeatRule.ClassSchedule) Permissions.requestSchedule(activity)
+            }
             Spacer(Modifier.height(AlarmCardGap))
         }
     }
@@ -147,7 +150,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
  * 删除走**长按**弹出菜单或编辑面板里的删除，**别做成左滑**：整页要留给左右滑动切页，左滑删除会抢手势。
  */
 @Composable
-private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm) -> Unit) {
+private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm) -> Unit, onEnabled: (Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val meta = buildList {
         add(repeatText(alarm))
@@ -165,10 +168,10 @@ private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm)
                 RowText(metaText(meta), maxLines = 1)
             }
             Spacer(Modifier.size(L.switchGap))
-            CoSwitch(alarm.enabled, { Store.setEnabled(alarm.id, it) }, Modifier.semantics {
+            CoSwitch(alarm.enabled, onEnabled, Modifier.semantics {
                 contentDescription = switchLabel
                 onClick(if (alarm.enabled) "关闭闹钟" else "启用闹钟") {
-                    Store.setEnabled(alarm.id, !alarm.enabled)
+                    onEnabled(!alarm.enabled)
                     true
                 }
             })
