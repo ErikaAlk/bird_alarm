@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,8 @@ import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.Http
 import com.birdalarm.bird_alarm.AlarmSoundService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import com.birdalarm.bird_alarm.BirdAlarmAssets
 import com.birdalarm.bird_alarm.BuildConfig
 import com.birdalarm.bird_alarm.LightProtocol
@@ -70,6 +73,8 @@ enum class SettingsSheet { Webhook, BindId, ApiKey }
 fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val s = Store.settings
+    val scope = rememberCoroutineScope()
+    val savingLight = Store.savingLight
     var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
     // 弹窗关掉回到前台时 refreshOnResume 会补推一次光闹钟
     val bluetoothAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
@@ -92,11 +97,19 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         item(key = "light") {
             CardGroup {
                 // 数据要离开设备：写清发什么、发给谁（DESIGN §10）
-                row { p -> CoListItem("联动 HA 光闹钟", p, summary = "把接下来几次的亮灯时间发给 Home Assistant", trailing = CoTrailing.Switch(s.lightSync) { on ->
-                    Store.setLightSync(on)
-                    val missing = Permissions.missingBluetooth(context)
-                    if (on && missing.isNotEmpty()) bluetoothAccess.launch(missing.toTypedArray())
-                }) }
+                row { p ->
+                    CoListItem("联动 HA 光闹钟", p, enabled = !savingLight,
+                        summary = if (savingLight) "正在保存光闹钟设置…" else "把接下来几次的亮灯时间发给 Home Assistant",
+                        trailing = CoTrailing.Switch(s.lightSync) { on ->
+                            scope.launch {
+                                if (!Store.setLightSync(on)) Store.toast(Store.LIGHT_WRITE_ERROR)
+                                else if (on && isActive) {
+                                    val missing = Permissions.missingBluetooth(context)
+                                    if (missing.isNotEmpty()) bluetoothAccess.launch(missing.toTypedArray())
+                                }
+                            }
+                        })
+                }
                 if (s.lightSync) row { p ->
                     val host = lightEndpoint(s.lightWebhook)?.host
                     val status = Store.lightStatus
@@ -105,13 +118,13 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
                     CoListItem(
                         "webhook 地址", p, summary = summary.ifEmpty { null },
                         trailing = CoTrailing.Status(host ?: if (s.lightWebhook.isBlank()) "未填写" else "地址无效", arrow = false),
-                        onClick = { sheet = SettingsSheet.Webhook },
+                        enabled = !savingLight, onClick = { sheet = SettingsSheet.Webhook },
                     )
                 }
                 if (s.lightSync) row { p ->
                     CoListItem(
                         "光闹钟绑定 ID", p, trailing = CoTrailing.Status(if (s.lightBindId.isBlank()) "未填写" else "已填写", arrow = false),
-                        onClick = { sheet = SettingsSheet.BindId },
+                        enabled = !savingLight, onClick = { sheet = SettingsSheet.BindId },
                     )
                 }
             }
@@ -165,13 +178,15 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
             title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", secret = true,
             footer = "每次排闹钟都会把接下来几次的亮灯时间发到这个地址，由 HA 写进灯里",
             validate = { value -> lightEndpointError(value) ?: lightEndpoint(value.trim())?.let(Http::transportError) },
-            onSave = Store::setWebhook, onDismiss = { sheet = null },
+            onSave = { if (Store.setWebhook(it)) null else Store.LIGHT_WRITE_ERROR }, onDismiss = { sheet = null },
         )
         SettingsSheet.BindId -> TextSheet(
             title = "光闹钟绑定 ID", initial = s.lightBindId.trimStart('0'), label = "早鸟派小程序的账号 ID", secret = true,
             footer = "HA 离线且推送失败时，自动用手机蓝牙连接绑定了这个 ID 的光闹钟，直接设置亮灯时间",
             validate = LightProtocol::bindIdError,
-            onSave = { v -> Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty()) }, onDismiss = { sheet = null },
+            onSave = { v ->
+                if (Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty())) null else Store.LIGHT_WRITE_ERROR
+            }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> ApiKeySheet { sheet = null }
         null -> Unit
@@ -195,7 +210,10 @@ internal fun ApiKeySheet(required: Boolean = false, onDismiss: () -> Unit) {
         title = "xeno-canto API Key", initial = Store.settings.xenoApiKey, label = "API Key", secret = true,
         footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
         validate = { if (required && it.isBlank()) "请填写 API Key" else null },
-        onSave = Store::setApiKey, onDismiss = onDismiss,
+        onSave = {
+            Store.setApiKey(it)
+            null
+        }, onDismiss = onDismiss,
     )
 }
 
@@ -206,7 +224,7 @@ private fun TextSheet(
     initial: String,
     label: String,
     footer: String,
-    onSave: (String) -> Unit,
+    onSave: suspend (String) -> String?,
     onDismiss: () -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
     secret: Boolean = false,
@@ -214,23 +232,29 @@ private fun TextSheet(
 ) {
     var value by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     CoBottomSheet(onDismissRequest = onDismiss) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
             title,
-            dismiss = CoBarAction("取消", onClick = close, text = "取消"),
-            confirm = CoBarAction("保存", text = "保存", onClick = {
+            dismiss = CoBarAction("取消", onClick = close, text = "取消", enabled = !saving),
+            confirm = CoBarAction("保存", text = if (saving) "保存中" else "保存", enabled = !saving, onClick = {
+                if (saving) return@CoBarAction
                 error = validate(value)
                 if (error == null) {
-                    onSave(value)
-                    close()
+                    saving = true
+                    scope.launch {
+                        error = onSave(value)
+                        if (error == null) close() else saving = false
+                    }
                 }
             }),
         )
         Column(Modifier.imePadding().padding(bottom = L.listBottomPadding)) {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
                 CoTextField(
-                    value, { value = it; error = null }, label = label, error = error,
+                    value, { value = it; error = null }, label = label, error = error, enabled = !saving,
                     keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboardType, imeAction = ImeAction.Done),
                     visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                 )

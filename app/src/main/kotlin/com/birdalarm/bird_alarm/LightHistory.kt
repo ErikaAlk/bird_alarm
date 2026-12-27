@@ -74,11 +74,16 @@ internal object LocalLightHistory : SharedPreferences.OnSharedPreferenceChangeLi
         target = file(context)
         val prefs = context.getSharedPreferences("bird_alarm_app", Context.MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(this)
-        onSharedPreferenceChanged(prefs, null)
+        refresh(prefs)
     }
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
+        if (Store.savingLight) return
         if (key != null && key !in tracked) return
+        refresh(prefs)
+    }
+
+    fun refresh(prefs: SharedPreferences) {
         val state = read(prefs)
         if (state == last) return
         last = state
