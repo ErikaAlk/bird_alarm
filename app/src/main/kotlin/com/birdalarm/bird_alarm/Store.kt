@@ -110,7 +110,7 @@ object Store {
     private var nameIndex: Map<String, BirdName> = emptyMap()
     var settings by mutableStateOf(AppSettings())
         private set
-    var lightStatus by mutableStateOf("")
+    internal var lightStatus by mutableStateOf(LightStatus(""))
         private set
     /** 正在下载的：id → 进度 0~1，null = 进度未知（查询录音、转码中）。 */
     var downloads by mutableStateOf<Map<String, Float?>>(emptyMap())
@@ -472,7 +472,7 @@ object Store {
         }
         if (uri == null) {
             lastLightPush = null
-            if (linked) lightStatus = "未填写 webhook 地址"
+            if (linked) lightStatus = LightStatus("未填写 webhook 地址")
             return@withLock
         }
         if (!linked) return@withLock
@@ -481,8 +481,7 @@ object Store {
             return@withLock
         }
         val millis = System.currentTimeMillis()
-        val now = millisToLocal(millis)
-        val times = lightTimes(upcomingOccurrences(alarms, now, skipped(), nowMillis = millis), lightTold, millis)
+        val times = upcomingLightTimes(alarms, skipped(), lightTold, millis)
         val body = JSONObject().put("linked", linked).put("times", JSONArray(times.map { it / 1000 })).toString()
         val request = url to body
         if (!force && request == lastLightPush) return@withLock
@@ -495,11 +494,7 @@ object Store {
             lastLightPush = request
             lastDirect = null
             lightTold = times
-            val next = times.firstOrNull { it > millis }?.let(::millisToLocal)
-            lightStatus = when {
-                next == null -> "$hhmm 已推送，暂无要亮灯的闹钟"
-                else -> "$hhmm 已推送，下次亮灯 ${shortDateTime(next)}"
-            }
+            lightStatus = LightStatus("$hhmm 已推送", times)
             LightSync.schedule(app, unlinkDelay(prefs) ?: LIGHT_RECHECK)
             return@withLock
         }
@@ -507,10 +502,12 @@ object Store {
         val online = withContext(Dispatchers.IO) { haOnline(uri) }
         if (revision != lightRevision) return@withLock
         if (online) {
-            lightStatus = if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code"
+            // HA 恢复在线时可能已改过灯。下次转回蓝牙需要读回核对，即使计划没有变化。
+            lastDirect = null
+            lightStatus = LightStatus(if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code")
             LightSync.schedule(app, LIGHT_RETRY)
         } else {
-            val delay = pushDirect(times, force, revision)
+            val delay = pushDirect(force, revision)
             if (revision == lightRevision) LightSync.schedule(app, delay)
         }
     }
@@ -551,24 +548,26 @@ object Store {
         times.filter { now - it in 0 until LIGHT_GLOW_MINUTES * 60_000L }.maxOrNull()?.plus(LIGHT_GLOW_MINUTES * 60_000L)
 
     /** HA 离线时用蓝牙直接设置光闹钟，返回多久之后再复查。 */
-    private suspend fun pushDirect(instants: List<Long>, force: Boolean, revision: Long): Duration {
+    private suspend fun pushDirect(force: Boolean, revision: Long): Duration {
         val millis = System.currentTimeMillis()
         val now = millisToLocal(millis)
         val hhmm = now.toLocalTime().hhmm()
         val bindId = settings.lightBindId
         if (bindId.isEmpty()) {
-            lightStatus = "$hhmm HA 离线，填写光闹钟绑定 ID 后可用蓝牙设置"
+            lightStatus = LightStatus("$hhmm HA 离线，填写光闹钟绑定 ID 后可用蓝牙设置")
             return LIGHT_RECHECK
         }
-        glowEnd(instants, millis)?.let { end ->
-            lightStatus = "$hhmm HA 离线，日出结束后用蓝牙设置"
+        // 等待 HA 回应期间可能跨过候选时刻。只有之前已推送的时刻才可能正在亮灯。
+        val told = lightTold
+        glowEnd(told, millis)?.let { end ->
+            lightStatus = LightStatus("$hhmm HA 离线，日出结束后用蓝牙设置")
             return Duration.ofMillis(end - millis).plusMinutes(1)
         }
-        val pending = instants.filter { it > millis }
+        val pending = upcomingLightTimes(alarms, skipped(), told, millis)
         val times = pending.map(::millisToLocal)
         val plan = lightPlan(times, now)
         if (plan is LightPlan.Glowing) {
-            lightStatus = "$hhmm HA 离线，日出结束后用蓝牙设置"
+            lightStatus = LightStatus("$hhmm HA 离线，日出结束后用蓝牙设置")
             return Duration.between(now, plan.until).plusMinutes(1)
         }
         // 这一次亮完就要换成下一次的时刻，不等整点的复查
@@ -584,10 +583,10 @@ object Store {
         lastDirect = null
         val previous = savedDirect()
         if (plan == LightPlan.Off && previous == null) {
-            lightStatus = "$hhmm HA 离线，暂无本机写入的日出计划"
+            lightStatus = LightStatus("$hhmm HA 离线，暂无本机写入的日出计划")
             return recheck()
         }
-        lightStatus = "HA 离线，正在用蓝牙设置光闹钟…"
+        lightStatus = LightStatus("HA 离线，正在用蓝牙设置光闹钟…")
         val endpoint = settings.lightWebhook
         try {
             val changed = writeLightPlan(app, bindId, plan, previous.takeIf { plan == LightPlan.Off }) {
@@ -601,19 +600,20 @@ object Store {
             // 新地址读到相同设置时并未写灯，保留旧地址写入的凭据供取消时核对。
             if (record != null || previous != null) prefs.edit().putString(KEY_DIRECT, record).apply()
             if (!changed && plan == LightPlan.Off && revision == lightRevision) {
-                lightStatus = "$hhmm 灯上的设置已改变，已保留当前设置"
+                lightStatus = LightStatus("$hhmm 灯上的设置已改变，已保留当前设置")
                 lightTold = emptyList()
                 return recheck()
             }
         } catch (e: LightClockException) {
             if (lightRevision != revision) return LIGHT_RETRY
-            lightStatus = "$hhmm HA 离线，蓝牙设置失败：${e.message}，稍后自动重试"
+            lightStatus = LightStatus("$hhmm HA 离线，蓝牙设置失败：${e.message}，稍后自动重试")
             return LIGHT_RETRY
         }
         if (lightRevision != revision) return LIGHT_RETRY
         lastDirect = bindId to plan
         lightTold = written
-        lightStatus = if (plan is LightPlan.On) "$hhmm HA 离线，已用蓝牙设置，下次亮灯 ${shortDateTime(plan.next)}" else "$hhmm HA 离线，已用蓝牙关闭日出唤醒"
+        lightStatus = if (plan is LightPlan.On) LightStatus("$hhmm HA 离线，已用蓝牙设置", written)
+            else LightStatus("$hhmm HA 离线，已用蓝牙关闭日出唤醒")
         return recheck()
     }
 
@@ -701,7 +701,7 @@ object Store {
         val url = settings.lightWebhook
         val pending = if (!enabled && lightEndpoint(url) != null) pendingUnlinks + url else pendingUnlinks - url
         prefs.edit().putBoolean(KEY_LIGHT, enabled).saveUnlinks(pending)
-        if (!enabled) lightStatus = ""
+        if (!enabled) lightStatus = LightStatus("")
         scope.launch { pushLight() }
     }
 

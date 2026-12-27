@@ -12,6 +12,18 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `相同推送记录跨午夜和亮灯时刻后显示下一次时间`() {
+        val first = at(28, 7, 0).epochMillis()
+        val second = at(29, 7, 0).epochMillis()
+        val status = LightStatus("23:55 已推送", listOf(first, second))
+        assertEquals("23:55 已推送，下次亮灯 明天 07:00", status.text(at(27, 23, 55).epochMillis()))
+        assertEquals("23:55 已推送，下次亮灯 今天 07:00", status.text(at(28, 0, 0).epochMillis()))
+        assertEquals("23:55 已推送，下次亮灯 明天 07:00", status.text(first))
+        assertEquals("23:55 已推送，暂无要亮灯的闹钟", status.text(second))
+        assertEquals("正在设置", LightStatus("正在设置").text(first))
+    }
+
+    @Test
     fun `清空地址后仅取消本机写给原绑定设备的日出`() {
         val pending = setOf("old", "other")
         val device = directDeviceKey("lamp", "old")
@@ -123,6 +135,40 @@ class LightClockTest {
         assertEquals(LightPlan.Glowing(at(28, 7, 30)), lightPlan(times, at(28, 7, 0)))
         assertEquals(LightPlan.Off, lightPlan(times, at(20, 6, 0)))
         assertEquals(LightPlan.Off, lightPlan(emptyList(), at(20, 6, 0)))
+    }
+
+    @Test
+    fun `等待 HA 超时期间未写入的时刻不会阻止下一次蓝牙亮灯`() {
+        val first = at(28, 7, 0).epochMillis()
+        val second = at(28, 7, 15).epochMillis()
+        val request = validLightTimes(listOf(first, second), emptyList(), first - 1000)
+        val now = first + 3000
+        val waiting = validLightTimes(request, emptyList(), now)
+        assertEquals(listOf(second), waiting)
+        assertEquals(LightPlan.On(at(28, 7, 15), 1), lightPlan(waiting.map(::millisToLocal), millisToLocal(now)))
+        assertEquals(request, validLightTimes(request, listOf(first), now))
+        assertEquals(listOf(second), validLightTimes(request, emptyList(), first))
+    }
+
+    @Test
+    fun `同刻亮灯取最大提前量且尊重停用和单独跳过`() {
+        val a = BirdAlarm("a", LocalTime.of(7, 0), emptySet(), RepeatRule.Weekdays, true, "", 0)
+        val b = a.copy(id = "b", lightLeadMinutes = 30)
+        val now = at(28, 6, 0).epochMillis()
+        val ring = at(28, 7, 0).epochMillis()
+        val early = at(28, 6, 30).epochMillis()
+        val times = upcomingLightTimes(listOf(a, b), emptyMap(), emptyList(), now)
+        assertEquals(early, times.first())
+        assertEquals(times, upcomingLightTimes(listOf(b, a), emptyMap(), emptyList(), now))
+        val late = at(28, 6, 45).epochMillis()
+        assertEquals(ring, upcomingLightTimes(listOf(a, b), emptyMap(), listOf(ring), late).first())
+        assertEquals(ring, upcomingLightTimes(listOf(b, a), emptyMap(), emptyList(), early + 3000).first())
+        val active = upcomingLightTimes(listOf(a, b), emptyMap(), listOf(early), late)
+        assertEquals(early, active.first())
+        assertFalse(ring in active)
+        assertEquals(ring, upcomingLightTimes(listOf(a, b), mapOf(ring to setOf("b")), emptyList(), now).first())
+        assertEquals(ring, upcomingLightTimes(listOf(a, b.copy(enabled = false)), emptyMap(), emptyList(), now).first())
+        assertEquals(listOf("a", "b"), regularQueue(listOf(a, b), now, emptyMap(), null, emptySet()).getValue(ring).toList())
     }
 
     @Test

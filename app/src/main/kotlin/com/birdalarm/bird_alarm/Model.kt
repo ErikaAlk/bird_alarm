@@ -252,7 +252,7 @@ fun nextEnabledOccurrence(
 
 /**
  * 接下来若干次（跨所有启用的闹钟）的响铃，升序。下发给原生：每次响铃后 / 在通知里关掉后，
- * 原生据此续排下一次，不用打开 App；光闹钟也按它推亮灯时刻。
+ * 原生据此续排下一次，不用打开 App。
  */
 fun upcomingOccurrences(
     alarms: List<BirdAlarm>, now: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
@@ -333,12 +333,27 @@ fun lastOccurrence(alarms: List<BirdAlarm>, now: LocalDateTime): BirdAlarm? =
 fun lightStartTimes(occurrences: List<Pair<LocalDateTime, BirdAlarm>>, zone: ZoneId = ZoneId.systemDefault()): List<Long> =
     occurrences.map { (at, alarm) -> at.epochMillis(zone) - alarm.lightLeadMinutes * 60_000L }.distinct().sorted()
 
+internal fun upcomingLightTimes(
+    alarms: List<BirdAlarm>, skip: Map<Long, Set<String>>, told: List<Long>, now: Long,
+): List<Long> {
+    val groups = upcomingGroups(alarms, millisToLocal(now), skip, nowMillis = now)
+    val active = validLightTimes(emptyList(), told, now)
+    val starts = groups.mapNotNull { (time, group) ->
+        val options = lightStartTimes(group.map { time to it })
+        if (options.any { it in active }) null else options.firstOrNull { it > now }
+    }
+    return active + starts.distinct().sorted()
+}
+
 /**
  * 推给光闹钟的亮灯时刻：还没到的几次，外加正在亮的那一次。正在亮的从 [told]（上次告诉灯的时刻）里找，
  * 闹钟响过、被跳过或删掉之后也认得出来。少了它，HA 会立刻把灯改成下一次的时间、打断日出。
  */
 fun lightTimes(upcoming: List<Pair<LocalDateTime, BirdAlarm>>, told: List<Long>, now: Long): List<Long> =
-    told.filter { it <= now && it > now - LIGHT_GLOW_MINUTES * 60_000L } + lightStartTimes(upcoming).filter { it > now }
+    validLightTimes(lightStartTimes(upcoming), told, now)
+
+internal fun validLightTimes(candidates: List<Long>, told: List<Long>, now: Long): List<Long> =
+    told.filter { it <= now && it > now - LIGHT_GLOW_MINUTES * 60_000L } + candidates.filter { it > now }
 
 /** 「7 小时 3 分钟」这样的剩余时间；没有下一次或已过返回 null。只在 App 内显示，不进常驻通知。 */
 fun countdownText(now: LocalDateTime, target: LocalDateTime?): String? {

@@ -93,8 +93,11 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
                 }) }
                 if (s.lightSync) row { p ->
                     val host = runCatching { URI(s.lightWebhook).host }.getOrNull()
+                    val status = Store.lightStatus
+                    val summary = if (status.times == null) status.message
+                        else status.text(rememberMinuteValue { System.currentTimeMillis() }.value)
                     CoListItem(
-                        "webhook 地址", p, summary = Store.lightStatus.ifEmpty { null },
+                        "webhook 地址", p, summary = summary.ifEmpty { null },
                         trailing = CoTrailing.Status(host ?: "未填写", arrow = false), onClick = { sheet = SettingsSheet.Webhook },
                     )
                 }
