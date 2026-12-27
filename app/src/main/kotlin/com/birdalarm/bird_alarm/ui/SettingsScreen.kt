@@ -238,18 +238,27 @@ fun PermissionScreen(onBack: () -> Unit) {
         version++
         onPauseOrDispose { }
     }
-    val status = remember(version) { Permissions.status(activity) }
+    val status = remember(version, Store.alarms, Store.settings.lightSync) { Permissions.status(activity) }
+    val noProvider = remember(version, status) {
+        status[AlarmPermission.Schedule] == false && !Permissions.hasScheduleProvider(activity)
+    }
     val missing = status.count { !it.value }
     BirdPage("权限自检", onBack = onBack) {
         item(key = "status") { StatusLine(if (missing == 0) "所需权限已全部开启" else "有 $missing 项未开启") }
         item(key = "list") {
             CardGroup {
                 status.forEach { (perm, granted) ->
+                    val unavailable = perm == AlarmPermission.Schedule && noProvider
                     row { p ->
                         CoListItem(
-                            perm.title, p, summary = perm.purpose,
-                            trailing = if (granted) CoTrailing.Status("已开启", arrow = false) else CoTrailing.Status("去开启"),
-                            onClick = if (granted) null else ({ Permissions.open(activity, perm) }),
+                            perm.title, p,
+                            summary = if (unavailable) "请安装或启用 Cadence。读不到课表时，工作日按早八时间响铃。" else perm.purpose,
+                            trailing = when {
+                                unavailable -> CoTrailing.Status("不可用", arrow = false)
+                                granted -> CoTrailing.Status("已开启", arrow = false)
+                                else -> CoTrailing.Status("去开启")
+                            },
+                            onClick = if (granted || unavailable) null else ({ Permissions.open(activity, perm) }),
                         )
                     }
                 }

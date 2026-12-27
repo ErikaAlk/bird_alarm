@@ -19,6 +19,7 @@ enum class AlarmPermission(val title: String, val purpose: String) {
     ExactAlarm("精确闹钟", "到点准时响，不被系统推迟"),
     Battery("后台不受限", "省电策略不清理后台，整夜也能按时响"),
     NearbyDevices("附近的设备", "HA 离线时用蓝牙设置光闹钟"),
+    Schedule("读取课表", "从 Cadence 读取课程，区分有早八和无早八的工作日"),
 }
 
 object Permissions {
@@ -42,7 +43,15 @@ object Permissions {
             AlarmPermission.ExactAlarm to canSchedule(context),
             AlarmPermission.Battery to powerManager.isIgnoringBatteryOptimizations(context.packageName),
         )
-        return if (Store.settings.lightSync && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) base + (AlarmPermission.NearbyDevices to missingBluetooth(context).isEmpty()) else base
+        return buildMap {
+            putAll(base)
+            if (Store.settings.lightSync && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                put(AlarmPermission.NearbyDevices, missingBluetooth(context).isEmpty())
+            }
+            if (Store.alarms.any { it.enabled && it.rule == RepeatRule.ClassSchedule }) {
+                put(AlarmPermission.Schedule, hasScheduleProvider(context) && hasScheduleAccess(context))
+            }
+        }
     }
 
     /** 打开某一项对应的系统设置页。ROM 上这些 Intent 不一定都在，失败一律退回应用详情页，保证点了有反应。 */
@@ -61,6 +70,16 @@ object Permissions {
             AlarmPermission.ExactAlarm ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri) else appDetails(packageUri)
             AlarmPermission.Battery -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+            AlarmPermission.Schedule -> {
+                if (!hasScheduleProvider(activity)) return
+                val name = MainActivity.CADENCE_READ_PERMISSION
+                val requested = nativePrefs(activity).getStringSet("requested_permissions", emptySet()).orEmpty()
+                if (name !in requested || activity.shouldShowRequestPermissionRationale(name)) {
+                    requestSchedule(activity)
+                    return
+                }
+                appDetails(packageUri)
+            }
             AlarmPermission.NearbyDevices -> {
                 // 系统还肯弹窗就直接申请，拒绝过多次之后只能去应用详情里开
                 val missing = missingBluetooth(activity)
@@ -119,6 +138,18 @@ object Permissions {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyList()
         return listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
             .filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    }
+
+    fun hasScheduleProvider(context: Context): Boolean =
+        context.packageManager.resolveContentProvider("click.erikaalk.cadence.schedule", 0) != null
+
+    fun requestSchedule(activity: Activity) {
+        if (hasScheduleAccess(activity) || !hasScheduleProvider(activity)) return
+        val name = MainActivity.CADENCE_READ_PERMISSION
+        val prefs = nativePrefs(activity)
+        val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
+        prefs.edit().putStringSet("requested_permissions", requested + name).apply()
+        activity.requestPermissions(arrayOf(name), 2002)
     }
 
     fun hasScheduleAccess(context: Context): Boolean =

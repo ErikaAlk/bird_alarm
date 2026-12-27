@@ -1,8 +1,7 @@
 package com.birdalarm.bird_alarm.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,13 +20,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import click.erikaalk.coloroskit.components.CoFloatingButton
 import click.erikaalk.coloroskit.components.CoFloatingNavigationBar
 import click.erikaalk.coloroskit.components.CoNavItem
 import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.tokens.CoTokens
-import com.birdalarm.bird_alarm.MainActivity
 import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.RepeatRule
 import com.birdalarm.bird_alarm.Store
@@ -59,15 +56,13 @@ fun BirdAlarmApp() {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val pager = rememberPagerState { Tab.entries.size }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val activity = LocalActivity.current
     val push: (Route) -> Unit = { stack = stack + it }
     val pop: () -> Unit = {
         if (stack.lastOrNull() == Route.Xeno) Store.cancelSearch()
         stack.lastOrNull()?.let { holder.removeState(it.name) }
         stack = stack.dropLast(1)
     }
-    // 读课表是 Cadence 定义的 dangerous 权限。弹窗关掉回到前台时 refreshOnResume 会重读课表
-    val scheduleAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     // 开始响铃时收掉编辑面板，响完不再弹回来
     LaunchedEffect(ringing) { if (ringing != null) editing = null }
@@ -121,8 +116,8 @@ fun BirdAlarmApp() {
                     onDismiss = { editing = null },
                     onSaved = { alarm ->
                         Store.saveAlarm(alarm)
-                        if (alarm.rule == RepeatRule.ClassSchedule && !Permissions.hasScheduleAccess(context)) {
-                            scheduleAccess.launch(MainActivity.CADENCE_READ_PERMISSION)
+                        if (alarm.enabled && alarm.rule == RepeatRule.ClassSchedule && activity != null) {
+                            Permissions.requestSchedule(activity)
                         }
                     },
                 )
