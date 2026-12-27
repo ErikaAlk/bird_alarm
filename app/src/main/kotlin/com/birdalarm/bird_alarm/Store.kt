@@ -97,6 +97,10 @@ object Store {
     val scope = MainScope()
     val snackbar = CoSnackBarState()
     private val syncLock = Mutex()
+    // 同一个启动过程可能触发补排、首次同步和回到前台，避免反复启动刚崩溃的课表进程。
+    private var cadenceRetryAt = 0L
+    var scheduleUnavailable by mutableStateOf(false)
+        private set
     private val lightLock = Mutex()
     private val downloadLock = Mutex()
     /** 节假日缓存读完才算准备好，在那之前算出来的响铃时间可能不对。 */
@@ -431,28 +435,42 @@ object Store {
      * 按 [scheduleDayOf] 的兜底规则走。有变化返回 true。
      */
     private suspend fun refreshSchedule(): Boolean {
-        if (alarms.none { it.enabled && it.rule == RepeatRule.ClassSchedule }) return false
+        if (alarms.none { it.enabled && it.rule == RepeatRule.ClassSchedule }) {
+            scheduleUnavailable = false
+            return false
+        }
         val today = LocalDate.now()
         val starts = withContext(Dispatchers.IO) { readCadence(today) }
+        scheduleUnavailable = starts == null
         return CadenceSchedule.update(today, 14, starts).also { if (it) calendarVersion++ }
     }
 
     // 接口约定见 Cadence 仓库的 docs/对外接口.md
     private fun readCadence(first: LocalDate): List<Long>? {
         if (!Permissions.hasScheduleAccess(app)) return null
+        if (android.os.SystemClock.elapsedRealtime() < cadenceRetryAt) return null
         val out = ArrayList<Long>()
-        for (offset in listOf(0L, 7L)) {
-            val from = first.plusDays(offset).atStartOfDay().epochMillis()
-            val to = first.plusDays(offset + 7).atStartOfDay().epochMillis()
-            val uri = Uri.parse("content://click.erikaalk.cadence.schedule/classes?from=$from&to=$to")
-            try {
-                app.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val column = c.getColumnIndexOrThrow("start_ms")
-                    while (c.moveToNext()) out += c.getLong(column)
-                } ?: return null
-            } catch (_: Exception) {
-                return null
+        val classes = Uri.parse("content://click.erikaalk.cadence.schedule/classes")
+        try {
+            // 课表进程退出时不能让系统连带终止响铃服务。两周共用同一连接。
+            val provider = app.contentResolver.acquireUnstableContentProviderClient(classes) ?: return null
+            provider.use {
+                for (offset in listOf(0L, 7L)) {
+                    val from = first.plusDays(offset).atStartOfDay().epochMillis()
+                    val to = first.plusDays(offset + 7).atStartOfDay().epochMillis()
+                    val uri = classes.buildUpon().appendQueryParameter("from", from.toString())
+                        .appendQueryParameter("to", to.toString()).build()
+                    provider.query(uri, null, null, null, null)?.use { c ->
+                        val column = c.getColumnIndexOrThrow("start_ms")
+                        while (c.moveToNext()) out += c.getLong(column)
+                    } ?: return null
+                }
             }
+        } catch (error: Exception) {
+            if (error is android.os.DeadObjectException) {
+                cadenceRetryAt = android.os.SystemClock.elapsedRealtime() + 30_000L
+            }
+            return null
         }
         return out
     }
