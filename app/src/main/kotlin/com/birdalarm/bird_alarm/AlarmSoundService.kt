@@ -10,7 +10,6 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 
 class AlarmSoundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -47,7 +46,7 @@ class AlarmSoundService : Service() {
                 return START_STICKY
             }
             ACTION_RING -> {
-                ring(keepTrigger = true, alreadyAwake = true)
+                ring(keepTrigger = true, wakeRequested = true)
                 return START_STICKY
             }
             ACTION_SNOOZE -> {
@@ -76,20 +75,16 @@ class AlarmSoundService : Service() {
         handler.postDelayed(armedRunnable!!, delay)
     }
 
-    private fun ring(keepTrigger: Boolean = false, alreadyAwake: Boolean = false) {
+    private fun ring(keepTrigger: Boolean = false, wakeRequested: Boolean = false) {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
         val prefs = nativePrefs(this)
-        if (!alreadyAwake) {
+        val fullScreen = if (!wakeRequested) {
             val editor = prefs.edit().putBoolean("launch_alarm", true)
             if (!keepTrigger) editor.putLong("last_trigger_at", System.currentTimeMillis())
             editor.apply()
-            @Suppress("DEPRECATION")
-            getSystemService(PowerManager::class.java).newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "bird_alarm:service_wake"
-            ).acquire(30_000)
-        }
+            prepareAlarmWake(this, "bird_alarm:service_wake", postingNotification = true)
+        } else false
         // 先确定本轮鸟鸣，确保通知能显示正确鸟名（通知在播放器启动前就要构建）。
         NativeAlarmPlayer.ensureRingingAsset(this)
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = true))
@@ -101,7 +96,7 @@ class AlarmSoundService : Service() {
         }
         // 锁屏/息屏时把主界面(MainActivity, 含 showWhenLocked)带到前台显示全屏
         // 响铃遮罩；亮屏已解锁时不打断用户，只用通知。通知的全屏意图作为兜底。
-        if (!alreadyAwake && shouldUseFullScreen(this)) {
+        if (fullScreen) {
             try {
                 startActivity(fullScreenAlarmIntent(this))
             } catch (_: Exception) {
