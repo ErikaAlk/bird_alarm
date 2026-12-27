@@ -50,12 +50,6 @@ object Permissions {
         val packageUri = Uri.parse("package:${activity.packageName}")
         val intent = when (permission) {
             AlarmPermission.Notifications -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001)
-                    return
-                }
                 val manager = activity.getSystemService(NotificationManager::class.java)
                 val blocked = if (manager.areNotificationsEnabled()) manager.blockedChannel() else null
                 val settings = if (blocked == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -93,7 +87,12 @@ object Permissions {
      * 不开的话锁屏响铃会降级成横幅。
      */
     fun requestMissing(activity: Activity) {
-        val status = status(activity)
+        if (!canSchedule(activity)) {
+            open(activity, AlarmPermission.ExactAlarm)
+            return
+        }
+        val prefs = nativePrefs(activity)
+        val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
         // 同一时间只能有一个申请在进行，几项权限合在一次里申请
         val runtime = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -102,15 +101,14 @@ object Permissions {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
             if (Store.settings.lightSync) addAll(missingBluetooth(activity))
-        }
-        if (!canSchedule(activity)) {
-            open(activity, AlarmPermission.ExactAlarm)
-            return
-        }
+        }.filter { it !in requested || activity.shouldShowRequestPermissionRationale(it) }
         if (runtime.isNotEmpty()) {
+            // 首次申请和系统禁止再次弹窗时都会返回 false，记录本机已申请过的权限。
+            prefs.edit().putStringSet("requested_permissions", requested + runtime).apply()
             activity.requestPermissions(runtime.toTypedArray(), 2001)
             return
         }
+        val status = status(activity)
         val next = listOf(AlarmPermission.FullScreenIntent, AlarmPermission.Battery)
             .firstOrNull { status[it] == false } ?: return
         open(activity, next)
