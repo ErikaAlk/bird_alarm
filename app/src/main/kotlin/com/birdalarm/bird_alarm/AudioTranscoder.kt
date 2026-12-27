@@ -96,16 +96,21 @@ object AudioTranscoder {
         try {
             decoder.configure(format, null, null, 0)
             decoder.start()
-            return decodeFrames(decoder, extractor, gain, output)
+            return decodeFrames(decoder, extractor, gain, output, inputPath, format)
         } finally {
             decoder.release()
         }
     }
 
-    private fun decodeFrames(decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream): DecodedAudio {
+    private fun decodeFrames(
+        decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream,
+        inputPath: String, inputFormat: MediaFormat,
+    ): DecodedAudio {
         val bufferInfo = MediaCodec.BufferInfo()
         var decoded: DecodedAudio? = null
         var formatChanged = true
+        var inputBytes = 0L
+        var lastSampleUs = 0L
 
         var inputDone = false
         var outputDone = false
@@ -128,11 +133,13 @@ object AudioTranscoder {
                         )
                         inputDone = true
                     } else {
+                        inputBytes += sampleSize
+                        lastSampleUs = extractor.sampleTime
                         decoder.queueInputBuffer(
                             inputBufferIndex,
                             0,
                             sampleSize,
-                            extractor.sampleTime,
+                            lastSampleUs,
                             0
                         )
                         extractor.advance()
@@ -178,7 +185,42 @@ object AudioTranscoder {
             }
         }
 
-        return checkNotNull(decoded) { "录音中没有可播放的内容" }
+        val result = checkNotNull(decoded) { "录音中没有可播放的内容" }
+        if (extractor.trackCount == 1 && inputFormat.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_MPEG &&
+            inputFormat.containsKey(MediaFormat.KEY_DURATION) && inputFormat.getLong(MediaFormat.KEY_DURATION) - lastSampleUs > 1_000_000L) {
+            checkMp3Tail(File(inputPath), inputBytes, inputFormat)
+        }
+        return result
+    }
+
+    // Android 可能在采样率变化处提前报告结束。可变码率录音的时长是估算值，单凭时长无法确定漏读。
+    private fun checkMp3Tail(file: File, consumed: Long, format: MediaFormat) {
+        val remaining = file.length() - consumed
+        if (remaining < 16_384L) return
+        val metadata = android.media.MediaMetadataRetriever()
+        val artwork = try {
+            metadata.setDataSource(file.path)
+            metadata.embeddedPicture?.size ?: 0
+        } finally {
+            metadata.release()
+        }
+        if (remaining - artwork < 16_384L) return
+        val offset = consumed + artwork + (remaining - artwork) / 2
+        val tail = MediaExtractor()
+        try {
+            file.inputStream().use { tail.setDataSource(it.fd, offset, file.length() - offset) }
+            if (tail.trackCount != 1) return
+            val other = tail.getTrackFormat(0)
+            if (other.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_MPEG) return
+            tail.selectTrack(0)
+            if (tail.sampleTime < 0 || !tail.advance() || !tail.advance()) return
+            check(other.getInteger(MediaFormat.KEY_SAMPLE_RATE) == format.getInteger(MediaFormat.KEY_SAMPLE_RATE) &&
+                other.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)) {
+                "录音中途改变了采样率或声道数，请选择其他录音"
+            }
+        } finally {
+            tail.release()
+        }
     }
 
     private fun amplifyPcm16(bytes: ByteArray, size: Int, gain: Float) {
