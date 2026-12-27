@@ -312,8 +312,19 @@ object AlarmControl {
      * 响铃期间可只更新后续时刻，不重复注册已排好的广播。
      */
     internal fun schedule(context: Context, upcoming: Map<Long, Set<String>>, arm: Boolean, local: LocalGroups) {
+        val next = upcoming.keys.min()
+        val sourcesChanged = !arm && groupAt(context, next) != upcoming.getValue(next)
         nativePrefs(context).edit().remove(DEFERRED).saveQueue(upcoming, local, ZoneId.systemDefault()).apply()
-        if (arm) armAlarmAt(context, upcoming.keys.min(), checkExisting = true)
+        if (arm) armAlarmAt(context, next, checkExisting = true)
+        else if (sourcesChanged) {
+            // 保留已登记的响铃广播，只更新仍在显示的这一轮通知里的跳过按钮。
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.activeNotifications.any {
+                    it.id == AlarmReceiver.COUNTDOWN_NOTIFICATION_ID && it.notification.`when` == next
+                }) {
+                AlarmReceiver.showCountdownNotification(context, next)
+            }
+        }
     }
 
     /** 没有启用的闹钟：撤掉所有排程和相关通知，顺带停掉正在响的。 */
