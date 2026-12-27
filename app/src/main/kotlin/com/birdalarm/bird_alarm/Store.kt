@@ -13,8 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -127,8 +131,8 @@ object Store {
         private set
     var xenoResults by mutableStateOf<List<BirdSound>>(emptyList())
         private set
-    var searching by mutableStateOf(false)
-        private set
+    private var searchJob by mutableStateOf<Job?>(null)
+    val searching get() = searchJob != null
 
     private var initialized = false
     private var lastLightPush: Pair<String, String>? = null
@@ -848,8 +852,14 @@ object Store {
         }
     }
 
+    private fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+    }
+
     fun editQuery(value: String) {
         if (value != xenoQuery) {
+            cancelSearch()
             stopPreview()
             xenoResults = emptyList()
             xenoQuery = value
@@ -860,21 +870,28 @@ object Store {
         val query = xenoQuery.trim()
         if (query.isEmpty() || searching) return
         stopPreview()
-        searching = true
         xenoResults = emptyList()
-        scope.launch {
+        val url = xenoUrl(query, 12)
+        val request = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 ensureNames()
-                val results = withContext(Dispatchers.IO) { parseXeno(Http.get(xenoUrl(query, 12))) }
-                if (query != xenoQuery.trim()) return@launch
+                val results = withContext(Dispatchers.IO) {
+                    val body = Http.get(url)
+                    ensureActive()
+                    parseXeno(body)
+                }
                 xenoResults = results.distinctBy { it.id }
                 if (xenoResults.isEmpty()) toast("无搜索结果")
             } catch (e: Exception) {
-                if (query == xenoQuery.trim()) toast("查询失败：${e.xenoMessage()}")
+                ensureActive()
+                toast("查询失败：${e.xenoMessage()}")
             } finally {
-                searching = false
+                // 同一段文字也可能是重新发起的搜索，旧请求结束时不能清除新请求。
+                if (searchJob === coroutineContext.job) searchJob = null
             }
         }
+        searchJob = request
+        request.start()
     }
 
     /** 按鸟种下载：先在 xeno-canto 找一条质量 C 以上的录音，再下载。进度挂在 species-学名 上，名录和每日一鸟都看得到。 */
