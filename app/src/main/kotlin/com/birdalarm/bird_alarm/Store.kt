@@ -97,6 +97,8 @@ object Store {
     val scope = MainScope()
     val snackbar = CoSnackBarState()
     private val syncLock = Mutex()
+    // 同一个启动过程可能触发补排、首次同步和回到前台，避免反复启动刚崩溃的课表进程。
+    private var cadenceRetryAt = 0L
     private val lightLock = Mutex()
     private val downloadLock = Mutex()
     /** 节假日缓存读完才算准备好，在那之前算出来的响铃时间可能不对。 */
@@ -440,6 +442,7 @@ object Store {
     // 接口约定见 Cadence 仓库的 docs/对外接口.md
     private fun readCadence(first: LocalDate): List<Long>? {
         if (!Permissions.hasScheduleAccess(app)) return null
+        if (android.os.SystemClock.elapsedRealtime() < cadenceRetryAt) return null
         val out = ArrayList<Long>()
         val classes = Uri.parse("content://click.erikaalk.cadence.schedule/classes")
         try {
@@ -457,7 +460,10 @@ object Store {
                     } ?: return null
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (error is android.os.DeadObjectException) {
+                cadenceRetryAt = android.os.SystemClock.elapsedRealtime() + 30_000L
+            }
             return null
         }
         return out
