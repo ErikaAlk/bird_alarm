@@ -190,6 +190,39 @@ fun BirdAlarm.nextOccurrence(
 /** 已到点的广播可能还在主线程队列中，后台重排应等待接收器消费。 */
 fun awaitingDelivery(first: Long?, now: Long): Boolean = first != null && first > 0 && now - first in 0L..60_000L
 
+internal fun keepsOccurrence(
+    previous: BirdAlarm, current: BirdAlarm?, at: Long, zone: ZoneId = ZoneId.systemDefault(),
+): Boolean {
+    if (current == null || !current.enabled) return false
+    val day = millisToLocal(at, zone).toLocalDate()
+    fun matches(time: LocalTime) = day.atTime(time).epochMillis(zone) == at
+    if (current.rule != previous.rule || (current.rule == RepeatRule.Weekdays && current.repeatDays != previous.repeatDays)) {
+        return current.timeOn(day)?.let(::matches) == true
+    }
+    // 课表在读取中时，按原排程使用的时间判断用户有没有改动这一轮。
+    return (matches(previous.time) && matches(current.time)) ||
+        (current.rule == RepeatRule.ClassSchedule && matches(previous.noEarlyTime) && matches(current.noEarlyTime))
+}
+
+/** 广播正在送达时，仅保留原来就属于本轮的来源。新建的同刻闹钟从下一次开始。 */
+internal fun regularQueue(
+    alarms: List<BirdAlarm>, now: Long, skip: Map<Long, Set<String>>,
+    pending: Long?, sources: Set<String>, zone: ZoneId = ZoneId.systemDefault(),
+): Map<Long, Set<String>> {
+    val times = linkedMapOf<Long, Set<String>>()
+    if (pending != null) {
+        val byId = alarms.associateBy { it.id }
+        val retained = sources.filterTo(linkedSetOf()) { id ->
+            val alarm = byId[id] ?: return@filterTo false
+            keepsOccurrence(alarm, alarm, pending, zone)
+        }
+        if (retained.isNotEmpty()) times[pending] = retained
+    }
+    val future = upcomingGroups(alarms, millisToLocal(now, zone), skip, 8 - times.size, zone, now)
+    for ((time, group) in future) times[time.epochMillis(zone)] = group.mapTo(linkedSetOf()) { it.id }
+    return times
+}
+
 /** 同一时刻的两路广播只消费一次，迟到的通知动作不能操作新一轮闹钟。 */
 fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
     at > 0 && at == expected && (if (countdown) at > now else at <= now)

@@ -366,6 +366,32 @@ object AlarmControl {
     fun groupAt(context: Context, at: Long): Set<String> =
         decodeTriggerIds(nativePrefs(context).getString(GROUPS, "{}")!!)[at].orEmpty()
 
+    fun pendingSources(context: Context, at: Long): Set<String> = groupAt(context, at).ifEmpty {
+        val saved = org.json.JSONObject(nativePrefs(context).getString(SOURCES, "{}")!!)
+        setOfNotNull(saved.optStringOrNull(at.toString()))
+    }
+
+    fun removeCancelledTimes(context: Context, previous: BirdAlarm, current: BirdAlarm?) {
+        val queue = readUpcomingTriggers(context)
+        if (queue.isEmpty()) return
+        val prefs = nativePrefs(context)
+        val groups = decodeTriggerIds(prefs.getString(GROUPS, "{}")!!)
+        val sources = org.json.JSONObject(prefs.getString(SOURCES, "{}")!!)
+        val remaining = linkedMapOf<Long, Set<String>>()
+        var changed = false
+        for (at in queue) {
+            val ids = groups[at] ?: setOfNotNull(sources.optStringOrNull(at.toString()))
+            if (ids.isEmpty()) return
+            if (previous.id in ids && !keepsOccurrence(previous, current, at)) {
+                changed = true
+                if (ids.size > 1) remaining[at] = ids - previous.id
+            } else remaining[at] = ids
+        }
+        if (!changed) return
+        if (remaining.isEmpty()) cancelRegular(context)
+        else schedule(context, remaining, arm = queue.first() != remaining.keys.first())
+    }
+
     fun skip(context: Context, at: Long, ids: Set<String>) {
         nativePrefs(context).edit().saveSkipped(skipGroup(skippedTriggers(context), at, ids))
     }
