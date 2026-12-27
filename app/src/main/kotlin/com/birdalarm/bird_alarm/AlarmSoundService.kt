@@ -112,6 +112,8 @@ class AlarmSoundService : Service() {
     // 贪睡：停掉当前铃声与通知，N 分钟后重新触发响铃。
     private fun snooze() {
         if (!Permissions.canSchedule(this)) {
+            // 系统重建服务时，通知操作可能先于恢复播放的空 Intent 到达。
+            if (!NativeAlarmPlayer.isPlaying()) ring(keepTrigger = true)
             android.widget.Toast.makeText(this, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
             return
         }
