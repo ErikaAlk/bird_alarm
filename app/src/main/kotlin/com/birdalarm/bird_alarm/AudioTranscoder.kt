@@ -96,16 +96,16 @@ object AudioTranscoder {
         try {
             decoder.configure(format, null, null, 0)
             decoder.start()
-            decodeFrames(decoder, extractor, gain, output)
-            val decoded = decoder.outputFormat
-            return DecodedAudio(decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE), decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+            return decodeFrames(decoder, extractor, gain, output)
         } finally {
             decoder.release()
         }
     }
 
-    private fun decodeFrames(decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream) {
+    private fun decodeFrames(decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream): DecodedAudio {
         val bufferInfo = MediaCodec.BufferInfo()
+        var decoded: DecodedAudio? = null
+        var formatChanged = true
 
         var inputDone = false
         var outputDone = false
@@ -116,9 +116,8 @@ object AudioTranscoder {
                 val inputBufferIndex = decoder.dequeueInputBuffer(0)
                 if (inputBufferIndex >= 0) {
                     fed = true
-                    val inputBuffer = decoder.getInputBuffer(inputBufferIndex)
-                    val sampleSize =
-                        if (inputBuffer == null) -1 else extractor.readSampleData(inputBuffer, 0)
+                    val inputBuffer = checkNotNull(decoder.getInputBuffer(inputBufferIndex)) { "无法读取录音数据" }
+                    val sampleSize = extractor.readSampleData(inputBuffer, 0)
                     if (sampleSize < 0) {
                         decoder.queueInputBuffer(
                             inputBufferIndex,
@@ -144,17 +143,25 @@ object AudioTranscoder {
             // 还能送入下一帧时立即继续，只有输入已满或结束后才阻塞等待输出。
             when (val outputBufferIndex = decoder.dequeueOutputBuffer(bufferInfo, if (fed) 0 else 10_000)) {
                 MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    val format = decoder.outputFormat
-                    check(!format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
-                        format.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_16BIT) {
-                        "不支持此录音的采样格式"
-                    }
-                }
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> formatChanged = true
                 else -> {
                     if (outputBufferIndex >= 0) {
-                        val outputBuffer = decoder.getOutputBuffer(outputBufferIndex)
-                        if (outputBuffer != null && bufferInfo.size > 0) {
+                        if (bufferInfo.size > 0) {
+                            if (formatChanged) {
+                                val format = decoder.getOutputFormat(outputBufferIndex)
+                                check(!format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
+                                    format.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_16BIT) {
+                                    "不支持此录音的采样格式"
+                                }
+                                val current = DecodedAudio(format.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                                    format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                                check(decoded == null || decoded == current) {
+                                    "录音中途改变了采样率或声道数，请选择其他录音"
+                                }
+                                decoded = current
+                                formatChanged = false
+                            }
+                            val outputBuffer = checkNotNull(decoder.getOutputBuffer(outputBufferIndex)) { "无法读取解码后的录音" }
                             outputBuffer.position(bufferInfo.offset)
                             outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
                             if (chunk.size < bufferInfo.size) chunk = ByteArray(bufferInfo.size)
@@ -171,6 +178,7 @@ object AudioTranscoder {
             }
         }
 
+        return checkNotNull(decoded) { "录音中没有可播放的内容" }
     }
 
     private fun amplifyPcm16(bytes: ByteArray, size: Int, gain: Float) {
