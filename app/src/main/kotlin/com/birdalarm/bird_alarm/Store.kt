@@ -355,7 +355,9 @@ object Store {
 
     /** 从后台回到前台：课表可能在 Cadence 里改过（也可能刚授了读课表权限），变了就重排；没变也补推一次光闹钟。 */
     fun refreshOnResume() {
-        if (!initialized || ringingAsset != null) return
+        if (!initialized) return
+        refreshRecordings()
+        if (ringingAsset != null) return
         scope.launch {
             syncNow(onlyIfChanged = true)
             pushLight()
@@ -704,6 +706,23 @@ object Store {
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────
 
+    private var recordingCheck: kotlinx.coroutines.Job? = null
+
+    private fun refreshRecordings() {
+        recordingCheck?.cancel()
+        recordingCheck = scope.launch {
+            // 文件检查期间可能有新录音入库，不能用旧列表覆盖。
+            do {
+                val snapshot = library
+                val checked = withContext(Dispatchers.IO) { snapshot.map { it.checkLocalFile() } }
+                if (library === snapshot) {
+                    library = checked
+                    return@launch
+                }
+            } while (true)
+        }
+    }
+
     fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
         val q = query.trim()
         // 没输入就什么都不列：名录有一万多条，按顺序列前 30 条永远是那几只鸵鸟，看着像界面卡死了
@@ -739,8 +758,15 @@ object Store {
     }
 
     /** 导入本地音频：拷一份进 App 私有目录（选择器给的 content:// 过后可能就读不到了）。 */
-    fun importAudio(uri: Uri) = scope.launch {
+    fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
+        if (replacingId != null && replacingId in downloads) return@launch
+        if (replacingId != null) downloads = downloads + (replacingId to null)
         try {
+            val previous = replacingId?.let { id ->
+                checkNotNull(library.firstOrNull { it.id == id && id.startsWith("local-") && it.localPath != null }) {
+                    "未找到原录音"
+                }
+            }
             val sound = withContext(Dispatchers.IO) {
                 val display = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "本地音频"
@@ -751,17 +777,25 @@ object Store {
                 try {
                     checkNotNull(app.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
                         .use { input -> pending.outputStream().use { input.copyTo(it) } }
+                    if (previous != null) {
+                        check(!readableRecording(checkNotNull(previous.localPath))) { "原录音已恢复，可以直接试听" }
+                    }
                     publishAudio(pending, file)
                 } finally {
                     pending.delete()
                 }
                 val name = display.substringBeforeLast('.')
-                BirdSound(id, name, name, "", "用户上传", localPath = file.absolutePath)
+                BirdSound(replacingId ?: id, name, name, "", "用户上传", localPath = file.absolutePath)
             }
-            addSound(sound)
+            if (previous == null) addSound(sound) else {
+                library = library.map { if (it.id == previous.id) sound else it }
+                persistLibrary()
+            }
             toast("已导入“${sound.cnName}”")
         } catch (e: Exception) {
             toast("导入失败：${e.userMessage()}")
+        } finally {
+            if (replacingId != null) downloads = downloads - replacingId
         }
     }
 
@@ -853,7 +887,7 @@ object Store {
      */
     private suspend fun downloadNow(sound: BirdSound, aliasId: String?) {
         val url = sound.url ?: return
-        if (sound.id in downloads || library.any { it.id == "${sound.id}-local" }) return
+        if (sound.id in downloads || library.any { it.id == "${sound.id}-local" && !it.localMissing }) return
         val ids = setOfNotNull(sound.id, aliasId)
         downloads = downloads + ids.associateWith { null }
         try {
@@ -922,7 +956,12 @@ object Store {
         val target = File.createTempFile("recording-", ".m4a", app.cacheDir)
         try {
             AudioTranscoder.transcode(source.path, target.path, 2.5f)
-            return publishAudio(target, File(soundsDir(), safeFileName(id) + ".m4a"))
+            val directory = soundsDir()
+            val name = safeFileName(id)
+            val destination = File(directory, "$name.m4a")
+            // 原路径可能被目录或无法读取的旧文件占用。保留它，校验新录音后再切换音库记录。
+            val file = if (destination.exists()) File(directory, "$name-${java.util.UUID.randomUUID()}.m4a") else destination
+            return publishAudio(target, file)
         } finally {
             source.delete()
             target.delete()

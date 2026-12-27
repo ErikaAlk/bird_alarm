@@ -115,8 +115,15 @@ data class BirdSound(
     val url: String? = null,
     val localPath: String? = null,
     val assetPath: String? = null,
+    // 每次回到前台重新检查，文件可用性不写入备份。
+    val localMissing: Boolean = false,
 ) {
-    val playable: Boolean get() = !url.isNullOrEmpty() || localPath != null || assetPath != null
+    val playable: Boolean get() = !localMissing && (!url.isNullOrEmpty() || localPath != null || assetPath != null)
+    internal fun checkLocalFile(): BirdSound {
+        val path = localPath ?: return this
+        val missing = !readableRecording(path)
+        return if (missing == localMissing) this else copy(localMissing = missing)
+    }
     val builtIn: Boolean get() = id.startsWith("starter-")
 
     /** 原生响铃引用它的路径：本机文件用绝对路径，内置的用 APK 里的 asset 路径。只能在线播放的不进抽取池。 */
