@@ -127,10 +127,39 @@ class ScheduleTest {
 
     @Test
     fun `跳时合并多个跳过来源并保留旧版整次跳过`() {
-        val group = mapOf(2L to setOf("b"), 1L to setOf("a"))
-        assertEquals(setOf("b"), remapQueuedIds(listOf(2L), group) { 3L }[3L])
-        assertEquals(listOf("a", "b"), remapTriggerIds(group) { 3L }[3L]?.toList())
-        assertEquals(emptySet<String>(), remapTriggerIds(group + (4L to emptySet())) { 3L }[3L])
+        val berlin = ZoneId.of("Europe/Berlin")
+        val fixed = ZoneId.of("+01:00")
+        val early = LocalDate.of(2026, 3, 29).atTime(2, 30)
+        val late = early.plusHours(1)
+        val a = early.epochMillis(fixed)
+        val b = late.epochMillis(fixed)
+        val group = mapOf(b to setOf("b"), a to setOf("a"))
+        val local = emptyMap<LocalDateTime, Set<String>>().retainSources(group, fixed)
+        assertEquals(listOf("a", "b"), local.inZone(berlin).getValue(late.epochMillis(berlin)).toList())
+        assertEquals(group, local.retainSources(local.inZone(berlin), berlin).inZone(fixed))
+        assertEquals(setOf("b"), local.retainSources(mapOf(b to setOf("b")), fixed).inZone(berlin).values.single())
+        for (legacy in listOf(early, late)) {
+            val original = local + (legacy to emptySet())
+            val merged = original.inZone(berlin)
+            assertEquals(emptySet<String>(), merged.values.single())
+            assertEquals(original.inZone(fixed), original.retainSources(merged, berlin).inZone(fixed))
+        }
+    }
+
+    @Test
+    fun `跳时当天跳过后切换到固定时区仍分别跳过两只闹钟`() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val fixed = ZoneId.of("+01:00")
+        val day = LocalDate.of(2026, 3, 29)
+        val alarms = listOf(2, 3).map { alarm(RepeatRule.Weekdays, LocalTime.of(it, 30), id = it.toString()) }
+        val groups = mapOf(day.atTime(3, 30).epochMillis(berlin) to setOf("2", "3"))
+        val local = decodeLocalGroups(encodeLocalGroups(localGroups(groups, alarms, berlin)))
+        assertEquals(setOf("2"), local[day.atTime(2, 30)])
+        val skipped = local.retainSources(groups, berlin).inZone(fixed)
+        for (alarm in alarms) {
+            val next = alarm.nextOccurrence(day.atTime(2, 25), skipped, fixed)
+            assertEquals(day.plusDays(1).atTime(alarm.id.toInt(), 30), next)
+        }
     }
 
     @Test

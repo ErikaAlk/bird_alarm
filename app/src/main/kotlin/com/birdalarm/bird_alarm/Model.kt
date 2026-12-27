@@ -290,17 +290,47 @@ private fun mergeTriggerIds(prior: Set<String>?, ids: Set<String>): Set<String> 
         else -> prior + ids
     }
 
-internal fun skipGroup(previous: Map<Long, Set<String>>, at: Long, ids: Set<String>): Map<Long, Set<String>> =
+internal fun <T> skipGroup(previous: Map<T, Set<String>>, at: T, ids: Set<String>): Map<T, Set<String>> =
     previous + (at to mergeTriggerIds(previous[at], ids))
 
-// 续排只推进时刻表。换算前先排除已响或已跳过的来源，避免夏令时跳时合并后重新选中它们。
-internal fun remapQueuedIds(queue: List<Long>, groups: Map<Long, Set<String>>, convert: (Long) -> Long) =
-    remapTriggerIds(groups.filterKeys { it in queue }, convert)
+// 合并后的实际时刻无法反推跳时前的设定时间，另存本地日期和时间。
+internal typealias LocalGroups = Map<LocalDateTime, Set<String>>
 
-internal fun remapTriggerIds(groups: Map<Long, Set<String>>, convert: (Long) -> Long): Map<Long, Set<String>> {
-    val result = mutableMapOf<Long, Set<String>>()
-    for ((time, ids) in groups.toSortedMap()) {
-        val at = convert(time)
+internal fun localGroups(groups: Map<Long, Set<String>>, alarms: List<BirdAlarm>, zone: ZoneId): LocalGroups {
+    val byId = alarms.associateBy { it.id }
+    val result = mutableMapOf<LocalDateTime, MutableSet<String>>()
+    for ((at, ids) in groups) {
+        val actual = millisToLocal(at, zone)
+        val day = actual.toLocalDate()
+        for (id in ids) {
+            val local = byId[id]?.timeOn(day)?.let(day::atTime)?.takeIf { it.epochMillis(zone) == at } ?: actual
+            result.getOrPut(local) { linkedSetOf() } += id
+        }
+    }
+    return result
+}
+
+internal fun LocalGroups.retainSources(groups: Map<Long, Set<String>>, zone: ZoneId): LocalGroups {
+    val result = mutableMapOf<LocalDateTime, Set<String>>()
+    val saved = entries.groupBy { it.key.epochMillis(zone) }
+    for ((at, ids) in groups) {
+        val originals = saved[at].orEmpty()
+        if (originals.isEmpty()) {
+            result[millisToLocal(at, zone)] = ids
+            continue
+        }
+        for ((local, sources) in originals) {
+            if (ids.isEmpty()) result[local] = sources
+            else (ids intersect sources).takeIf { it.isNotEmpty() }?.let { result[local] = it }
+        }
+    }
+    return result
+}
+
+internal fun LocalGroups.inZone(zone: ZoneId): Map<Long, Set<String>> {
+    val result = sortedMapOf<Long, Set<String>>()
+    for ((local, ids) in toSortedMap()) {
+        val at = local.epochMillis(zone)
         result[at] = mergeTriggerIds(result[at], ids)
     }
     return result
@@ -310,11 +340,17 @@ internal fun encodeTriggerIds(groups: Map<Long, Set<String>>): String = JSONObje
     for ((time, ids) in groups) put(time.toString(), JSONArray(ids.toList()))
 }.toString()
 
-internal fun decodeTriggerIds(raw: String): Map<Long, Set<String>> {
+internal fun decodeTriggerIds(raw: String): Map<Long, Set<String>> = decodeGroups(raw, String::toLong)
+
+internal fun encodeLocalGroups(times: LocalGroups): String = JSONObject(times.mapKeys { it.key.toString() }).toString()
+
+internal fun decodeLocalGroups(raw: String): LocalGroups = decodeGroups(raw) { LocalDateTime.parse(it) }
+
+private fun <T> decodeGroups(raw: String, parse: (String) -> T): Map<T, Set<String>> {
     val json = JSONObject(raw)
     return json.keys().asSequence().associate { key ->
         val ids = json.getJSONArray(key)
-        key.toLong() to (0 until ids.length()).mapTo(linkedSetOf()) { ids.getString(it) }
+        parse(key) to (0 until ids.length()).mapTo(linkedSetOf()) { ids.getString(it) }
     }
 }
 
