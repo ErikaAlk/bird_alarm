@@ -201,8 +201,8 @@ internal fun regularTriggerForRing(snooze: Boolean, regularAt: Long, now: Long):
 internal fun remainingTriggers(queue: List<Long>, throughMillis: Long): List<Long> =
     queue.dropWhile { it <= throughMillis }
 
-// 正式闹钟和贪睡共用查看入口。同刻时无法仅凭系统下一次闹钟确认正式排程还在。
-internal fun keepRegisteredAlarm(target: Long, now: Long, registered: Long?, sameIntent: Boolean, snooze: Long): Boolean =
+// 旧版贪睡也使用正式闹钟的查看入口。核对正式闹钟时还需排除同刻的旧贪睡。
+internal fun keepRegisteredAlarm(target: Long, now: Long, registered: Long?, sameIntent: Boolean, snooze: Long = 0L): Boolean =
     target > now && registered == target && sameIntent && snooze != target
 
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */

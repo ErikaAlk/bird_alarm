@@ -34,7 +34,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `AlarmShared.kt`：排程工具函数（`armAlarmAt`、`armNextUpcoming`、「已守护」通知 id=`1011`）和 `AlarmControl`（界面对引擎的全部操作：`schedule`/`cancel`/`stopSound`/`snooze`/`test`/`saveFadeIn`，Flutter 时代是 MethodChannel 的那一串方法）。
     排闹钟只用 `AlarmManager.setAlarmClock` + `setExactAndAllowWhileIdle`，**不挂前台服务**（整夜挂前台是耗电元凶）。
   - `BootReceiver.kt`：收 `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，按 `upcoming_triggers` 补排最近一次（`armNextUpcoming`），
-    `snooze_until` 没过就按原请求码 1005 补排贪睡（`armSnooze`，和 `AlarmSoundService.snooze()` 共用）。首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
+    `restoreSnooze` 用广播请求码 1005 恢复贪睡。正式闹钟和贪睡分别使用查看入口 1001、1018。只有系统下一次闹钟的时刻及入口均匹配且尚未到点时才复用。正式闹钟还要排除同刻的旧版贪睡。仅贪睡到点时保留后面的正式广播和倒计时。
+    首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
     **重启后不解锁也能排、能响**（v2.0.3）：`BootReceiver` / `AlarmReceiver` / `AlarmSoundService` 标了 `directBootAware`，引擎 prefs 在设备加密存储（见下）。
     这三个组件和它们调到的代码**只能碰设备加密存储和 APK 里的东西**：`bird_alarm_app`、`filesDir`、`cacheDir` 解锁前都读不到（凭据加密存储），
     下载的鸟鸣也在那里，所以 `ringablePool()` 会跳过读不到的文件、只从内置的里抽。

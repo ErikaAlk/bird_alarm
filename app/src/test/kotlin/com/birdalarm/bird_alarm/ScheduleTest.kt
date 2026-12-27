@@ -15,6 +15,15 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `贪睡恢复只沿用尚未到点且查看入口匹配的登记`() {
+        val at = 10_000L
+        assertTrue(keepRegisteredAlarm(at, at - 3000, at, true))
+        assertFalse(keepRegisteredAlarm(at, at - 3000, at, false))
+        assertFalse(keepRegisteredAlarm(at, at - 3000, null, false))
+        assertFalse(keepRegisteredAlarm(at, at, at, true))
+    }
+
+    @Test
     fun `只沿用系统确认仍在等待的同一条正式闹钟`() {
         val at = 10_000L
         assertTrue(keepRegisteredAlarm(at, at - 500, at, true, 0))

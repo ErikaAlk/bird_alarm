@@ -90,11 +90,17 @@ fun alarmBroadcastPendingIntent(context: Context, requestCode: Int, at: Long = 0
 
 // 在 triggerAt 排贪睡(1005)，并显示带有“结束贪睡”操作的独立通知。
 // snooze_until 由调用方先写好。响铃时点贪睡（AlarmSoundService.snooze）和开机补排（BootReceiver）共用。
-fun armSnooze(context: Context, triggerAt: Long) {
+fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false) {
     if (!Permissions.canSchedule(context)) return
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val pendingIntent = alarmBroadcastPendingIntent(context, AlarmSoundService.SNOOZE_REQUEST_CODE, triggerAt)
-    alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, alarmShowIntent(context)), pendingIntent)
+    val show = alarmShowIntent(context, 1018)
+    val registered = if (checkExisting) alarmManager.nextAlarmClock else null
+    if (registered == null || !keepRegisteredAlarm(
+            triggerAt, System.currentTimeMillis(), registered.triggerTime, registered.showIntent == show,
+        )) {
+        val pendingIntent = alarmBroadcastPendingIntent(context, AlarmSoundService.SNOOZE_REQUEST_CODE, triggerAt)
+        alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, show), pendingIntent)
+    }
     AlarmReceiver.showCountdownNotification(context, triggerAt, "😴 贪睡中", "稍后再次响铃，点“结束贪睡”可提前结束", snooze = true)
 }
 
@@ -110,19 +116,19 @@ fun cancelSnooze(context: Context) {
 fun restoreSnooze(context: Context, now: Long) {
     val until = nativePrefs(context).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
     if (until == 0L) return
-    if (until > now || awaitingDelivery(until, now)) armSnooze(context, until)
+    if (until > now || awaitingDelivery(until, now)) armSnooze(context, until, checkExisting = true)
     else cancelSnooze(context)
 }
 
 // setAlarmClock 的 show-intent：点系统状态栏「下一个闹钟」芯片时打开本应用（仅查看入口，不带 launch_alarm）。
-fun alarmShowIntent(context: Context): PendingIntent {
+private fun alarmShowIntent(context: Context, requestCode: Int = 1001): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
             Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
     return PendingIntent.getActivity(
-        context, 1001, intent,
+        context, requestCode, intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 }
