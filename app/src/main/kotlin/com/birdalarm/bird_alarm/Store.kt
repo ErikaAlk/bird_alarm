@@ -843,7 +843,8 @@ object Store {
             downloads = downloads + ids.associateWith { value }
         }
         val title = "正在下载“${sound.cnName}”"
-        DownloadNotifier.update(app, title, "正在接收鸟鸣音频", -1)
+        val notifier = DownloadNotifier(app)
+        notifier.update(title, "正在接收鸟鸣音频", -1)
         try {
             val raw = File(app.cacheDir, safeFileName(sound.id) + ".mp3")
             var lastPercent = -1
@@ -857,23 +858,23 @@ object Store {
                         lastPercent = percent
                         lastAt = now
                         scope.launch { progress(percent / 100f) }
-                        DownloadNotifier.update(app, title, "$percent%", percent)
+                        notifier.update(title, "$percent%", percent)
                     }
                 }
             }
             // 转码没有可读进度：进度环转圈，通知也如实写在做什么
             progress(null)
-            DownloadNotifier.update(app, title, "正在转码为闹钟音频…", -1)
+            notifier.update(title, "正在转码为闹钟音频…", -1)
             val path = withContext(Dispatchers.IO) { prepareRecording(raw, sound.id) }
             val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
             if (previewing == sound.id) stopPreview()
             library = library.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
             persistLibrary()
-            DownloadNotifier.finish(app, "鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
+            notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
             toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
-            DownloadNotifier.finish(app, "鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
+            notifier.finish("鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
             toast("下载失败：${e.xenoMessage()}")
         }
     }
