@@ -11,14 +11,14 @@ import android.os.Looper
 import android.os.SystemClock
 import java.io.File
 
+internal fun readableRecording(path: String) = File(path).run { isFile && length() > 0 && canRead() }
+
 /**
  * 响铃时能抽的鸟鸣：App 下发的完整音库（换行分隔，含下载到本机的），为空时回退内置 10 个。
  * 下载的在凭据加密存储里，手机重启后还没解锁时读不到（文件被删了也一样），这时只从内置的里抽，
  * 免得退成系统铃声、通知里的鸟名也对不上。
  */
-fun ringablePool(raw: String?, canRead: (String) -> Boolean = { path ->
-    File(path).run { isFile && length() > 0 && canRead() }
-}): List<String> =
+fun ringablePool(raw: String?, canRead: (String) -> Boolean = ::readableRecording): List<String> =
     raw?.split('\n')
         ?.filter { it.isNotBlank() && (!it.startsWith("/") || canRead(it)) }
         ?.takeIf { it.isNotEmpty() }

@@ -175,14 +175,14 @@ fun SoundRow(sound: BirdSound, position: CoCardPosition, onAdd: ((BirdSound) -> 
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
             RowText(metaText(listOf(sound.enName, sound.sciName)), maxLines = 1)
-            RowText(metaText(listOf(sound.source)), maxLines = 1)
+            RowText(metaText(listOf(if (sound.localMissing) "本地文件不可用" else sound.source)), maxLines = 1)
         }
         if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
             sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
         }
-        PlayState(Store.previewing == sound.id)
+        if (sound.playable) PlayState(Store.previewing == sound.id)
     }
 }
 
@@ -304,7 +304,7 @@ fun XenoScreen(onBack: () -> Unit) {
             item(key = "resultsTitle") { CoCategoryTitle("搜索结果") }
             itemsIndexed(results, key = { _, s -> "xc:" + s.id }) { i, sound ->
                 val saved = library["${sound.id}-local"] ?: library[sound.id]
-                SoundRow(saved ?: sound, positionOf(i, results.size), onAdd = if (saved == null) Store::addSound else null)
+                SoundRow(saved?.takeUnless { it.localMissing } ?: sound, positionOf(i, results.size), onAdd = if (saved == null) Store::addSound else null)
             }
             item(key = "resultsFooter") { Footer("加进音库的录音可以在线试听，下载到本机后才会在闹钟里响") }
         }

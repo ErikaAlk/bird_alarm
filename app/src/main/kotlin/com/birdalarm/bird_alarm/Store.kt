@@ -355,7 +355,9 @@ object Store {
 
     /** 从后台回到前台：课表可能在 Cadence 里改过（也可能刚授了读课表权限），变了就重排；没变也补推一次光闹钟。 */
     fun refreshOnResume() {
-        if (!initialized || ringingAsset != null) return
+        if (!initialized) return
+        refreshRecordings()
+        if (ringingAsset != null) return
         scope.launch {
             syncNow(onlyIfChanged = true)
             pushLight()
@@ -704,6 +706,23 @@ object Store {
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────
 
+    private var recordingCheck: kotlinx.coroutines.Job? = null
+
+    private fun refreshRecordings() {
+        recordingCheck?.cancel()
+        recordingCheck = scope.launch {
+            // 文件检查期间可能有新录音入库，不能用旧列表覆盖。
+            do {
+                val snapshot = library
+                val checked = withContext(Dispatchers.IO) { snapshot.map { it.checkLocalFile() } }
+                if (library === snapshot) {
+                    library = checked
+                    return@launch
+                }
+            } while (true)
+        }
+    }
+
     fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
         val q = query.trim()
         // 没输入就什么都不列：名录有一万多条，按顺序列前 30 条永远是那几只鸵鸟，看着像界面卡死了
@@ -853,7 +872,7 @@ object Store {
      */
     private suspend fun downloadNow(sound: BirdSound, aliasId: String?) {
         val url = sound.url ?: return
-        if (sound.id in downloads || library.any { it.id == "${sound.id}-local" }) return
+        if (sound.id in downloads || library.any { it.id == "${sound.id}-local" && !it.localMissing }) return
         val ids = setOfNotNull(sound.id, aliasId)
         downloads = downloads + ids.associateWith { null }
         try {
@@ -922,7 +941,12 @@ object Store {
         val target = File.createTempFile("recording-", ".m4a", app.cacheDir)
         try {
             AudioTranscoder.transcode(source.path, target.path, 2.5f)
-            return publishAudio(target, File(soundsDir(), safeFileName(id) + ".m4a"))
+            val directory = soundsDir()
+            val name = safeFileName(id)
+            val destination = File(directory, "$name.m4a")
+            // 原路径可能被目录或无法读取的旧文件占用。保留它，校验新录音后再切换音库记录。
+            val file = if (destination.exists()) File(directory, "$name-${java.util.UUID.randomUUID()}.m4a") else destination
+            return publishAudio(target, file)
         } finally {
             source.delete()
             target.delete()

@@ -6,6 +6,19 @@ import org.junit.Test
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
     @Test
+    fun `丢失的录音保留路径且不会继续提供试听`() {
+        val original = BirdSound("xc-1-local", "大杜鹃", "", "", "下载", localPath = "/no/such/dir/xc-1.m4a")
+        val missing = original.checkLocalFile()
+        assertEquals(false, missing.playable)
+        assertEquals(true, missing.localMissing)
+        assertEquals(original, BirdSound.fromJson(missing.toJson()))
+        val real = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")
+        val restored = missing.copy(localPath = real.absolutePath).checkLocalFile()
+        assertEquals(true, restored.playable)
+        assertEquals(false, restored.localMissing)
+    }
+
+    @Test
     fun `目录不能当作本机录音`() {
         org.junit.Assert.assertTrue(java.io.File("/").isDirectory)
         assertEquals(listOf(starter), ringablePool("$starter\n/"))
