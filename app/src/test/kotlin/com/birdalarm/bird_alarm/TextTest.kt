@@ -7,6 +7,7 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.Duration
 
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
@@ -21,6 +22,21 @@ class TextTest {
         assertEquals("2 天 3 小时", countdownText(now, now.plusDays(2).plusHours(3)))
         assertEquals("3 天", countdownText(now, now.plusDays(3)))
         assertEquals("距离下次响铃还有 42 分钟", nextRingStatus(now, now.plusMinutes(42)))
+    }
+
+    @Test
+    fun `倒计时跟随贪睡到期时刻及显示单位刷新`() {
+        assertEquals(28_801L, countdownRefreshMillis(Duration.ofMillis(268_800)))
+        assertEquals(1L, countdownRefreshMillis(Duration.ofMinutes(1)))
+        assertEquals(59_999L, countdownRefreshMillis(Duration.ofMillis(59_999)))
+        assertEquals(1L, countdownRefreshMillis(Duration.ofDays(1)))
+        assertEquals(1_800_001L, countdownRefreshMillis(Duration.ofMinutes(1470)))
+    }
+
+    @Test
+    fun `贪睡的最后一分钟使用完整语句`() {
+        assertEquals("距离下次响铃还有 1 分钟", nextRingStatus(Duration.ofSeconds(60)))
+        assertEquals("距离下次响铃不到 1 分钟", nextRingStatus(Duration.ofMillis(59_999)))
     }
 
     @Test

@@ -287,12 +287,11 @@ object Store {
     }
 
     /** 下一次响铃（界面显示用）。 */
-    fun nextRingStatus(): String {
-        val millis = System.currentTimeMillis()
+    fun nextRingRemaining(millis: Long): Duration? {
         val regular = nextEnabledOccurrence(alarms, millisToLocal(millis), skipped(), afterMillis = millis)?.first?.epochMillis()
         val snooze = nativePrefs(app).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
             .takeIf { it > millis }
-        return nextRingStatus(listOfNotNull(regular, snooze).minOrNull()?.let { Duration.ofMillis(it - millis) })
+        return listOfNotNull(regular, snooze).minOrNull()?.let { Duration.ofMillis(it - millis) }
     }
 
     fun onTimingChanged() { calendarVersion++ }

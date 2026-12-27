@@ -318,12 +318,23 @@ private fun countdownText(d: Duration): String {
     }
 }
 
+/** 文案向下取整，越过当前单位的边界才会变化。贪睡可从任意一秒开始。 */
+internal fun countdownRefreshMillis(remaining: Duration): Long {
+    val millis = remaining.toMillis()
+    if (millis < 60_000L) return millis.coerceAtLeast(1L)
+    val unit = if (remaining.toDays() > 0) 3_600_000L else 60_000L
+    return millis % unit + 1L
+}
+
 /** 闹钟页大标题下那行状态（DESIGN §14：将来的时间写“距离下次响铃还有 7 小时 3 分钟”）。 */
 fun nextRingStatus(now: LocalDateTime, next: LocalDateTime?): String =
     nextRingStatus(next?.let { Duration.between(now, it) })
 
-fun nextRingStatus(remaining: Duration?): String =
-    remaining?.takeUnless { it.isNegative }?.let { "距离下次响铃还有 ${countdownText(it)}" } ?: "暂无启用的闹钟"
+fun nextRingStatus(remaining: Duration?): String = when {
+    remaining == null || remaining.isNegative -> "暂无启用的闹钟"
+    remaining.toMinutes() == 0L -> "距离下次响铃${countdownText(remaining)}"
+    else -> "距离下次响铃还有 ${countdownText(remaining)}"
+}
 
 private val weekdayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
