@@ -12,6 +12,13 @@ import java.time.Duration
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
     @Test
+    fun `副标题省略已有名称同时保留不同的英文名和学名`() {
+        assertEquals(emptyList<String>(), alternateNames("Check", "Check", ""))
+        assertEquals(listOf("Cuculus canorus"), alternateNames("Common Cuckoo", " common cuckoo ", "Cuculus canorus"))
+        assertEquals(listOf("Common Cuckoo", "Cuculus canorus"), alternateNames("大杜鹃", "Common Cuckoo", "Cuculus canorus"))
+    }
+
+    @Test
     fun `录音按名称搜索保留缺失条目并且只出现一次`() {
         val exact = BirdSound("local-1", "Check", "Check", "", "用户上传", localMissing = true)
         val partial = exact.copy(id = "local-2", cnName = "Check 2", enName = "Check 2")

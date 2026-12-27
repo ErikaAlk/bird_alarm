@@ -71,6 +71,7 @@ import com.birdalarm.bird_alarm.BirdSound
 import com.birdalarm.bird_alarm.PhotoResult
 import com.birdalarm.bird_alarm.PhotoStatus
 import com.birdalarm.bird_alarm.Store
+import com.birdalarm.bird_alarm.alternateNames
 import com.birdalarm.bird_alarm.filterNames
 import com.birdalarm.bird_alarm.pickDailyBird
 import com.birdalarm.bird_alarm.searchRecordings
@@ -190,7 +191,8 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
     CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird) }, enabled = !downloading) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
-            RowText(metaText(listOf(bird.en, bird.sci)))
+            val names = alternateNames(bird.display, bird.en, bird.sci)
+            if (names.isNotEmpty()) RowText(metaText(names))
         }
         when {
             downloading -> DownloadState(key)
@@ -213,7 +215,8 @@ fun SoundRow(
     CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound, fromSearch) }, enabled = sound.playable || (onReplace != null && !downloading)) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
-            RowText(metaText(listOf(sound.enName, sound.sciName)), maxLines = 1)
+            val names = alternateNames(sound.cnName, sound.enName, sound.sciName)
+            if (names.isNotEmpty()) RowText(metaText(names), maxLines = 1)
             RowText(metaText(listOf(if (sound.localMissing) "本地文件不可用" else sound.source)), maxLines = 1)
         }
         if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
@@ -296,7 +299,11 @@ private fun DailyBirdCard(bird: BirdName) {
             Box(Modifier.fillMaxWidth().height(96.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = L.paddingH, vertical = 12.dp)) {
                 BasicText(bird.display, maxLines = 1, overflow = TextOverflow.Ellipsis, style = CoTokens.Type.headlineL.dp().copy(color = white))
-                BasicText("${bird.en} · ${bird.sci}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = CoTokens.Type.bodyXS.dp().copy(color = white.copy(alpha = 0.88f)))
+                val names = alternateNames(bird.display, bird.en, bird.sci)
+                if (names.isNotEmpty()) {
+                    BasicText(names.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = CoTokens.Type.bodyXS.dp().copy(color = white.copy(alpha = 0.88f)))
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(L.paddingH), verticalAlignment = Alignment.CenterVertically) {

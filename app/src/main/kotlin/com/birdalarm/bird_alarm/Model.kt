@@ -164,6 +164,11 @@ data class BirdName(val sci: String, val display: String, val cn: String, val en
         display.contains(query, true) || cn.contains(query, true) || en.contains(query, true) || sci.contains(query, true)
 }
 
+internal fun alternateNames(title: String, english: String, scientific: String): List<String> =
+    listOf(english.trim(), scientific.trim())
+        .filter { it.isNotEmpty() && !it.equals(title.trim(), ignoreCase = true) }
+        .distinctBy { it.lowercase() }
+
 internal fun searchRecordings(query: String, library: List<BirdSound>): Pair<List<BirdSound>, List<BirdSound>> {
     val term = query.trim()
     if (term.isEmpty()) return emptyList<BirdSound>() to library
