@@ -33,6 +33,16 @@ class TextTest {
     }
 
     @Test
+    fun `同名录音按音库顺序区分且单独命中后仍保留序号`() {
+        val first = BirdSound("local-1", "Check", "", "", "用户上传", localMissing = true)
+        val second = first.copy(id = "local-2", cnName = "check", enName = "morning", localMissing = false)
+        val library = listOf(first, first.copy(id = "local-3", cnName = "清晨"), second)
+        val ordinals = recordingOrdinals(library)
+        assertEquals(mapOf("local-1" to 1, "local-2" to 2), ordinals)
+        assertEquals(2, ordinals[searchRecordings("morning", library).first.single().id])
+    }
+
+    @Test
     fun `录音按名称搜索保留缺失条目并且只出现一次`() {
         val exact = BirdSound("local-1", "Check", "Check", "", "用户上传", localMissing = true)
         val partial = exact.copy(id = "local-2", cnName = "Check 2", enName = "Check 2")

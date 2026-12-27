@@ -74,6 +74,7 @@ import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.alternateNames
 import com.birdalarm.bird_alarm.filterNames
 import com.birdalarm.bird_alarm.pickDailyBird
+import com.birdalarm.bird_alarm.recordingOrdinals
 import com.birdalarm.bird_alarm.searchRecordings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,6 +93,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
     val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
+    val ordinals = remember(library) { recordingOrdinals(library) }
     val (recordings, other) = remember(term, library) { searchRecordings(term, library) }
     val shownSpecies = remember(recordings) {
         recordings.mapNotNullTo(hashSetOf()) { sound -> sound.sciName.takeIf { it.isNotBlank() && sound.playable } }
@@ -120,7 +122,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     fun LazyListScope.recordingRows(items: List<BirdSound>, searching: Boolean) {
         itemsIndexed(items, key = { _, sound -> "lib:" + sound.id }) { i, sound ->
             val replace = sound.localMissing && sound.id.startsWith("local-")
-            SoundRow(sound, positionOf(i, items.size), fromSearch = searching,
+            SoundRow(sound, positionOf(i, items.size), fromSearch = searching, ordinal = ordinals[sound.id],
                 onReplace = if (replace) ({ chooseAudio(sound.id) }) else null)
         }
     }
@@ -220,20 +222,24 @@ fun SoundRow(
     onAdd: ((BirdSound) -> Unit)? = null,
     onReplace: (() -> Unit)? = null,
     fromSearch: Boolean = false,
+    ordinal: Int? = null,
 ) {
     val downloading = isDownloading(sound.id)
+    val number = ordinal?.let { "第 $it 条" }
+    fun actionLabel(action: String) = if (number == null) action else "$action，${sound.cnName}，$number"
     CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound, fromSearch) }, enabled = sound.playable || (onReplace != null && !downloading)) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
             val names = alternateNames(sound.cnName, sound.enName, sound.sciName)
             if (names.isNotEmpty()) RowText(metaText(names), maxLines = 1)
-            RowText(metaText(listOf(if (sound.localMissing) "本地文件不可用" else sound.source)), maxLines = 1)
+            val source = if (sound.localMissing) "本地文件不可用" else sound.source
+            RowText(metaText(listOfNotNull(number, source)), maxLines = 1)
         }
         if (onAdd != null && !Store.libraryReadOnly) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
-            onReplace != null -> IconButton(Glyph.Import, "重新选择音频", onReplace)
-            !Store.libraryReadOnly && sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
+            onReplace != null -> IconButton(Glyph.Import, actionLabel("重新选择音频"), onReplace)
+            !Store.libraryReadOnly && sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, actionLabel("下载到本机"), { Store.download(sound) })
         }
         if (sound.playable) PlayState(Store.previewing == sound.id)
     }
