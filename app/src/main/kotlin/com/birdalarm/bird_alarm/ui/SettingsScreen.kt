@@ -57,7 +57,8 @@ import com.birdalarm.bird_alarm.LightProtocol
 import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.ThemeMode
-import java.net.URI
+import com.birdalarm.bird_alarm.lightEndpoint
+import com.birdalarm.bird_alarm.lightEndpointError
 
 private val L = CoTokens.List
 
@@ -95,13 +96,14 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
                     if (on && missing.isNotEmpty()) bluetoothAccess.launch(missing.toTypedArray())
                 }) }
                 if (s.lightSync) row { p ->
-                    val host = runCatching { URI(s.lightWebhook).host }.getOrNull()
+                    val host = lightEndpoint(s.lightWebhook)?.host
                     val status = Store.lightStatus
                     val summary = if (status.times == null) status.message
                         else status.text(rememberMinuteValue { System.currentTimeMillis() }.value)
                     CoListItem(
                         "webhook 地址", p, summary = summary.ifEmpty { null },
-                        trailing = CoTrailing.Status(host ?: "未填写", arrow = false), onClick = { sheet = SettingsSheet.Webhook },
+                        trailing = CoTrailing.Status(host ?: if (s.lightWebhook.isBlank()) "未填写" else "地址无效", arrow = false),
+                        onClick = { sheet = SettingsSheet.Webhook },
                     )
                 }
                 if (s.lightSync) row { p ->
@@ -156,13 +158,13 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         SettingsSheet.Webhook -> TextSheet(
             title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", secret = true,
             footer = "每次排闹钟都会把接下来几次的亮灯时间发到这个地址，由 HA 写进灯里",
-            validate = { v -> if (v.isBlank() || runCatching { URI(v.trim()) }.getOrNull()?.let { it.scheme in listOf("http", "https") && !it.host.isNullOrEmpty() } == true) null else "地址要以 http:// 或 https:// 开头" },
+            validate = ::lightEndpointError,
             onSave = Store::setWebhook, onDismiss = { sheet = null },
         )
         SettingsSheet.BindId -> TextSheet(
             title = "光闹钟绑定 ID", initial = s.lightBindId.trimStart('0'), label = "早鸟派小程序的账号 ID", secret = true,
             footer = "HA 离线且推送失败时，自动用手机蓝牙连接绑定了这个 ID 的光闹钟，直接设置亮灯时间",
-            validate = { v -> if (v.isBlank() || LightProtocol.normalizeBindId(v) != null) null else "ID 最多 12 位，只含数字和字母 A 到 F" },
+            validate = LightProtocol::bindIdError,
             onSave = { v -> Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty()) }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> TextSheet(

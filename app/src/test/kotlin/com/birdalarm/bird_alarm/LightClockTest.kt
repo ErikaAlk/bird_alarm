@@ -12,6 +12,18 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `光闹钟地址支持默认端口和局域网自定义端口并拦截越界端口`() {
+        assertNull(lightEndpointError("  "))
+        assertNull(lightEndpointError(" HTTPS://example.org/api/webhook/test "))
+        assertEquals(8123, lightEndpoint("http://192.168.1.2:8123/api/webhook/test")?.port)
+        assertEquals(65535, lightEndpoint("https://[::1]:65535/")?.port)
+        for (url in listOf("http://host:0", "https://host:65536", "http://:8123", "ftp://host", "http://host:abc")) {
+            assertNull(lightEndpoint(url))
+            assertTrue(lightEndpointError(url) != null)
+        }
+    }
+
+    @Test
     fun `相同推送记录跨午夜和亮灯时刻后显示下一次时间`() {
         val first = at(28, 7, 0).epochMillis()
         val second = at(29, 7, 0).epochMillis()
@@ -189,6 +201,11 @@ class LightClockTest {
     @Test
     fun `绑定 ID 左补零，没绑定的值不认`() {
         assertEquals("00000000ABCD", LightProtocol.normalizeBindId(" abcd "))
+        assertEquals("00000000000F", LightProtocol.normalizeBindId("F"))
+        assertNull(LightProtocol.bindIdError("   "))
+        assertTrue(LightProtocol.bindIdError("000")!!.contains("尚未绑定"))
+        assertTrue(LightProtocol.bindIdError(" ffffffffffff ")!!.contains("尚未绑定"))
+        assertTrue(LightProtocol.bindIdError("G")!!.contains("A 到 F"))
         assertNull(LightProtocol.normalizeBindId("0"))
         assertNull(LightProtocol.normalizeBindId("FFFFFFFFFFFF"))
         assertNull(LightProtocol.normalizeBindId("1234567890123"))
