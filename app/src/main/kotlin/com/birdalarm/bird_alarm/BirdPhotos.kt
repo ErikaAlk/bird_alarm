@@ -104,14 +104,14 @@ object BirdPhotos {
             val observation = results.getJSONObject(i)
             val photos = observation.optJSONArray("photos") ?: continue
             val user = observation.optJSONObject("user")
-            val author = user?.optStringOrNull("name")?.trim().takeUnless { it.isNullOrEmpty() }
-                ?: user?.optStringOrNull("login")?.trim().orEmpty()
+            val author = user?.optStringOrNull("name")?.trim()?.takeIf(::hasCredit)
+                ?: user?.optStringOrNull("login")?.trim()?.takeIf(::hasCredit).orEmpty()
             for (index in 0 until photos.length()) {
                 val photo = photos.optJSONObject(index) ?: continue
                 val url = photo.optStringOrNull("url")?.takeIf { it.isNotBlank() } ?: continue
                 val license = photo.optStringOrNull("license_code")?.trim()?.lowercase() ?: continue
                 if (license !in allowedLicenses) continue
-                val credit = photo.optStringOrNull("attribution")?.trim().orEmpty().ifBlank {
+                val credit = photo.optStringOrNull("attribution")?.trim()?.takeIf(::hasCredit).orEmpty().ifBlank {
                     if (author.isBlank() && license != "cc0") continue
                     listOf(author, license.uppercase()).filter { it.isNotBlank() }.joinToString(" · ")
                 }
@@ -134,7 +134,7 @@ object BirdPhotos {
             val meta = info.optJSONObject("extmetadata")
             val author = plainText(meta?.optJSONObject("Artist")?.optStringOrNull("value").orEmpty())
             val license = plainText(meta?.optJSONObject("LicenseShortName")?.optStringOrNull("value").orEmpty())
-            if (license !in commonsLicenses || author.isBlank()) continue
+            if (license !in commonsLicenses || !hasCredit(author)) continue
             return PhotoResult(PhotoStatus.Found, BirdPhoto(url, "Wikimedia Commons · $author · $license"))
         }
         return PhotoResult(PhotoStatus.None)
@@ -150,11 +150,13 @@ object BirdPhotos {
         }
     }
 
+    private fun hasCredit(text: String) = text.isNotBlank() && !text.trim().equals("null", ignoreCase = true)
+
     private fun validCredit(credit: String): Boolean {
-        if (credit.startsWith("iNaturalist · ")) return credit.removePrefix("iNaturalist · ").isNotBlank()
+        if (credit.startsWith("iNaturalist · ")) return hasCredit(credit.removePrefix("iNaturalist · ").substringBefore(" · "))
         if (!credit.startsWith("Wikimedia Commons · ")) return false
         val detail = credit.removePrefix("Wikimedia Commons · ")
-        return detail.substringBeforeLast(" · ", "").isNotBlank() && detail.substringAfterLast(" · ") in commonsLicenses
+        return hasCredit(detail.substringBeforeLast(" · ", "")) && detail.substringAfterLast(" · ") in commonsLicenses
     }
 
     // 保留完整署名。

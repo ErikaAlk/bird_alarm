@@ -51,6 +51,14 @@ class BirdPhotosTest {
         "extmetadata":{"Artist":{"value":"<a href=\"/wiki/User:Someone\">Rejoice Gassah</a>"},"LicenseShortName":{"value":"CC BY 4.0"}}}]}}}}"""
 
     @Test
+    fun `署名字段写成 null 字符串时不能作为作者显示`() {
+        val old = JSONObject().put("url", "a").put("attribution", "Wikimedia Commons · null · CC BY 4.0")
+        assertEquals(null, BirdPhotos.readCache(old.toString(), 1L))
+        assertEquals(PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("Rejoice Gassah", "null")).status)
+        assertEquals(PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("Rejoice Gassah", "  ")).status)
+    }
+
+    @Test
     fun `缓存须保留署名且沿用当前认可的 Commons 许可`() {
         fun cache(credit: String) = JSONObject().put("url", "a").put("attribution", credit).toString()
         assertEquals(null, BirdPhotos.readCache(cache(""), 1L))
