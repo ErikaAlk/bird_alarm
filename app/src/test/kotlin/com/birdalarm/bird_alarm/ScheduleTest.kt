@@ -15,6 +15,14 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `播放准备期间到点的正式闹钟仍须送达`() {
+        val queue = listOf(999L, 1000L, 1001L)
+        assertEquals(listOf(1000L, 1001L), remainingTriggers(queue, 999L))
+        assertEquals(listOf(1001L), remainingTriggers(queue, 1000L))
+        assertEquals(emptyList<Long>(), remainingTriggers(queue, 1001L))
+    }
+
+    @Test
     fun `默认闹钟沿用旧版贪睡或排程中的来源`() {
         val sources = org.json.JSONObject().put("1000", "a").put("2000", "a")
         assertEquals("a", BirdAlarm.initial(null, sources, 42L).id)

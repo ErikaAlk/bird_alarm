@@ -188,6 +188,9 @@ fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boole
 internal fun regularTriggerForRing(snooze: Boolean, regularAt: Long, now: Long): Long? =
     regularAt.takeIf { !snooze || it in 1L..now }
 
+internal fun remainingTriggers(queue: List<Long>, throughMillis: Long): List<Long> =
+    queue.dropWhile { it <= throughMillis }
+
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */
 fun nextEnabledOccurrence(
     alarms: List<BirdAlarm>, after: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),

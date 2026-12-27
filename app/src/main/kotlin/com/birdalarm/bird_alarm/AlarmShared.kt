@@ -211,11 +211,9 @@ fun restoreRegular(context: Context, now: Long) {
     remaining.firstOrNull()?.let { armAlarmAt(context, it) }
 }
 
-// 排掉「截止 throughMillis（含）之前」的所有发生，把剩下最早且晚于现在的那一次完整排上。
-// 当前这次响铃后调用(throughMillis=now)、或在通知点关闭后调用(throughMillis=被关那次的时刻)。
+// 只移除广播接收时已到点的闹钟，或通知指明要跳过的那一次。
 fun armNextUpcoming(context: Context, throughMillis: Long) {
-    val now = System.currentTimeMillis()
-    val remaining = readUpcomingTriggers(context).filter { it > maxOf(now, throughMillis) }
+    val remaining = remainingTriggers(readUpcomingTriggers(context), throughMillis)
     saveUpcomingTriggers(context, remaining.joinToString(","))
     val soonest = remaining.firstOrNull()
     if (soonest != null) armAlarmAt(context, soonest)
