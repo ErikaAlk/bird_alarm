@@ -332,7 +332,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
 @Composable
 private fun rememberApiKeyPrompt(): () -> Unit {
     var visible by rememberSaveable { mutableStateOf(false) }
-    if (visible) ApiKeySheet { visible = false }
+    if (visible) ApiKeySheet(required = true) { visible = false }
     return { visible = true }
 }
 

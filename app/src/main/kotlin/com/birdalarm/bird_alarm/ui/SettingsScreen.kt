@@ -190,10 +190,11 @@ private fun MenuRow(title: String, position: CoCardPosition, value: String, item
 }
 
 @Composable
-internal fun ApiKeySheet(onDismiss: () -> Unit) {
+internal fun ApiKeySheet(required: Boolean = false, onDismiss: () -> Unit) {
     TextSheet(
         title = "xeno-canto API Key", initial = Store.settings.xenoApiKey, label = "API Key", secret = true,
         footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
+        validate = { if (required && it.isBlank()) "请填写 API Key" else null },
         onSave = Store::setApiKey, onDismiss = onDismiss,
     )
 }
