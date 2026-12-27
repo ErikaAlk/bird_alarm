@@ -84,6 +84,7 @@ private val L = CoTokens.List
 
 @Composable
 fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
+    val promptForKey = rememberApiKeyPrompt()
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
     val term = query.trim()
@@ -150,12 +151,12 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
                 item(key = "resultsGap") {
                     if (recordings.isEmpty()) Spacer(Modifier.height(L.groupTop)) else CoCategoryTitle("鸟种名录")
                 }
-                itemsIndexed(results, key = { _, b -> "sp:" + b.sci }) { i, bird -> SpeciesRow(bird, positionOf(i, results.size)) }
+                itemsIndexed(results, key = { _, b -> "sp:" + b.sci }) { i, bird -> SpeciesRow(bird, positionOf(i, results.size), promptForKey) }
             }
         }
         if (daily != null) {
             item(key = "dailyTitle") { CoCategoryTitle("每日一鸟") }
-            item(key = "daily:" + daily.sci) { DailyBirdCard(daily) }
+            item(key = "daily:" + daily.sci) { DailyBirdCard(daily, promptForKey) }
         }
         groupGap("xenoGap")
         item(key = "xeno") { CoListItem("xeno-canto 高级查询", CoCardPosition.Full, trailing = CoTrailing.Arrow, onClick = onOpenXeno) }
@@ -188,11 +189,11 @@ private fun PlayState(playing: Boolean) {
 
 /** 名录搜索结果：音库里已经有就点按试听，没有就点按下载一条回来。 */
 @Composable
-private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
+private fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: () -> Unit) {
     val sound = Store.soundFor(bird)
     val key = "species-${bird.sci}"
     val downloading = isDownloading(key)
-    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird) }, enabled = !downloading) {
+    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird, promptForKey) }, enabled = !downloading) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
             val names = alternateNames(bird.display, bird.en, bird.sci)
@@ -244,7 +245,7 @@ private sealed interface PhotoState {
  * 照片取不到时换成卡通鸟占位，尺寸不变；**失败要说出来并能点按重试**，只画占位的话用户会以为还在加载。
  */
 @Composable
-private fun DailyBirdCard(bird: BirdName) {
+private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
     var attempt by remember(bird.sci) { mutableIntStateOf(0) }
     val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
     val height = with(LocalDensity.current) { 190.dp.roundToPx() }
@@ -315,7 +316,7 @@ private fun DailyBirdCard(bird: BirdName) {
                 sound != null && sound.playable ->
                     CoButton(if (Store.previewing == sound.id) "停止" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
                 isDownloading(speciesKey) -> DownloadState(speciesKey)
-                else -> CoButton("下载", { Store.downloadSpecies(bird) }, size = CoButtonSize.Small)
+                else -> CoButton("下载", { Store.downloadSpecies(bird, promptForKey) }, size = CoButtonSize.Small)
             }
             Spacer(Modifier.width(L.paddingH))
             // 照片署名：CC 许可证要求标出作者与协议，别省
@@ -328,9 +329,17 @@ private fun DailyBirdCard(bird: BirdName) {
     }
 }
 
+@Composable
+private fun rememberApiKeyPrompt(): () -> Unit {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    if (visible) ApiKeySheet(required = true) { visible = false }
+    return { visible = true }
+}
+
 /** xeno-canto 高级查询：按 xeno-canto 的查询语法搜录音，试听、加进音库或下载到本机。 */
 @Composable
 fun XenoScreen(onBack: () -> Unit) {
+    val promptForKey = rememberApiKeyPrompt()
     var query by rememberSaveable { mutableStateOf(Store.xenoQuery) }
     LaunchedEffect(Unit) { Store.editQuery(query) }
     val library = remember(Store.library) { Store.library.associateBy { it.id } }
@@ -343,14 +352,14 @@ fun XenoScreen(onBack: () -> Unit) {
                         Store.editQuery(it)
                     }, label = "查询条件",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { Store.searchXeno() }),
+                    keyboardActions = KeyboardActions(onSearch = { Store.searchXeno(promptForKey) }),
                 )
             }
         }
         item(key = "hint") { Footer("例如 cnt:China q:A，或 gen:Turdus sp:merula") }
         item(key = "search") {
             CoButton(
-                if (Store.searching) "正在搜索…" else "搜索", { Store.searchXeno() },
+                if (Store.searching) "正在搜索…" else "搜索", { Store.searchXeno(promptForKey) },
                 Modifier.fillMaxWidth().padding(horizontal = L.cardMarginH, vertical = L.groupTop),
                 enabled = !Store.searching && query.isNotBlank(),
             )

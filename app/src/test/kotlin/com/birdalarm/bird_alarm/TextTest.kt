@@ -12,6 +12,20 @@ import java.time.Duration
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
     @Test
+    fun `查询和录音文件的访问错误分别提示处理方法`() {
+        for (code in listOf(401, 403)) {
+            val error = HttpStatusException(code)
+            assertEquals("xeno-canto 拒绝了请求，请在“设置”里检查 API Key", error.xenoQueryMessage())
+            assertEquals("服务器拒绝下载这条录音，请选择其他录音", error.recordingDownloadMessage())
+        }
+        for (code in listOf(404, 410)) {
+            assertEquals("找不到这条录音，请重新搜索", HttpStatusException(code).recordingDownloadMessage())
+        }
+        val invalid = org.junit.Assert.assertThrows(org.json.JSONException::class.java) { org.json.JSONObject("") }
+        assertEquals("无法读取 xeno-canto 返回的录音列表，请稍后重试", invalid.xenoQueryMessage())
+    }
+
+    @Test
     fun `副标题省略已有名称同时保留不同的英文名和学名`() {
         assertEquals(emptyList<String>(), alternateNames("Check", "Check", ""))
         assertEquals(listOf("Cuculus canorus"), alternateNames("Common Cuckoo", " common cuckoo ", "Cuculus canorus"))

@@ -10,6 +10,18 @@ import java.net.URL
 /** 非 200 的应答。 */
 class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
+internal fun Throwable.xenoQueryMessage(): String = when {
+    this is HttpStatusException && (code == 401 || code == 403) -> "xeno-canto 拒绝了请求，请在“设置”里检查 API Key"
+    this is org.json.JSONException -> "无法读取 xeno-canto 返回的录音列表，请稍后重试"
+    else -> userMessage()
+}
+
+internal fun Throwable.recordingDownloadMessage(): String = when {
+    this is HttpStatusException && (code == 401 || code == 403) -> "服务器拒绝下载这条录音，请选择其他录音"
+    this is HttpStatusException && (code == 404 || code == 410) -> "找不到这条录音，请重新搜索"
+    else -> userMessage()
+}
+
 /** 几个联网请求用的最小封装（HttpURLConnection）。都是阻塞调用，放 Dispatchers.IO 里跑。 */
 object Http {
     fun transportError(uri: URI): String? =
