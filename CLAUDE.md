@@ -137,7 +137,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **响铃相关设置必须落到原生 prefs**：渐响这类设置由 `Store.setFadeIn` 经 `AlarmControl.saveFadeIn` 写进 `bird_alarm_native`，别指望响铃时回头问界面要。
 - **响铃通知先定鸟再建通知**：`ring()` 里先 `ensureRingingAsset()` 再 `buildNotification`，否则通知里鸟名会回退成「鸟鸣」。
-- **节假日在线获取**：timor.tech 按年缓存、每周刷新，离线回退内置 2026 表；内置表只到 2026，跨年靠在线。
+- **节假日在线获取**：timor.tech 按年缓存。启动、返回前台和补排正式队列时按七天有效期检查当年和次年，合并进行中的请求。先用本地数据排程，在线数据变化后重算。内置表只到 2026，跨年靠在线。
 - **Live Updates**：用 extra 字符串 `android.requestPromotedOngoing`，在「即将响铃」倒计时、「正在响铃」和「下载进度」上提级；守护态通知是普通通知、没有关闭键。
 - **响铃页的盲操手势**（`RingScreen`）：整屏上滑关闭、下滑贪睡，阈值 120dp 或甩动 900dp/s，**松手才执行**。越线极短一震、关闭一记长震、贪睡三记短震，
   **三种必须能闭眼分辨**。震动走 `Haptics`（`Vibrator` + 指定振幅 + `USAGE_ALARM`），**别换成 `performHapticFeedback`**（强度由系统设置决定，实测基本感觉不到）；

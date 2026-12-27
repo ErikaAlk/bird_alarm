@@ -101,7 +101,16 @@ object ChinaHolidayData {
         val year = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).year
         for (y in listOf(year, year + 1)) {
             val fetchedAt = store.getLong("$FETCHED_PREFIX$y") ?: 0L
-            if (store.getString("$DATA_PREFIX$y") != null && now - fetchedAt in 0 until REFRESH_MILLIS) continue
+            val cache = store.getString("$DATA_PREFIX$y")
+            if (cache != null && holidayCacheFresh(fetchedAt, now)) {
+                if (offDays.keys.any { it.year == y }) continue
+                // 跨年或调整系统日期后，该年的缓存可能还没有读入内存。
+                if (merge(cache, y)) {
+                    changed = true
+                    continue
+                }
+                store.remove("$FETCHED_PREFIX$y")
+            }
             try {
                 val body = fetch("https://timor.tech/api/holiday/year/$y")
                 val previous = offDays
@@ -116,6 +125,9 @@ object ChinaHolidayData {
         }
         return changed
     }
+
+    internal fun holidayCacheFresh(fetchedAt: Long, now: Long): Boolean =
+        fetchedAt > 0 && now - fetchedAt in 0 until REFRESH_MILLIS
 }
 
 object ChinaWorkdayCalendar {

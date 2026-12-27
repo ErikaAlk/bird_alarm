@@ -15,6 +15,16 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `节假日缓存缺失满七天或手机时间调早后需要刷新`() {
+        val now = LocalDateTime.of(2026, 12, 27, 10, 0).epochMillis()
+        val week = 7 * 86_400_000L
+        assertFalse(ChinaHolidayData.holidayCacheFresh(0L, now))
+        assertFalse(ChinaHolidayData.holidayCacheFresh(now + 1, now))
+        assertTrue(ChinaHolidayData.holidayCacheFresh(now - week + 1, now))
+        assertFalse(ChinaHolidayData.holidayCacheFresh(now - week, now))
+    }
+
+    @Test
     fun `两个课表时间原本相同时只按当天适用的时间判断用户改动`() {
         val original = alarm(RepeatRule.ClassSchedule).copy(noEarlyTime = LocalTime.of(7, 0))
         val moveEarly = original.copy(time = LocalTime.of(8, 0))
