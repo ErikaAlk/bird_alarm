@@ -35,6 +35,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     排闹钟只用 `AlarmManager.setAlarmClock` + `setExactAndAllowWhileIdle`，**不挂前台服务**（整夜挂前台是耗电元凶）。
   - `BootReceiver.kt`：收 `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，按 `upcoming_triggers` 补排最近一次（`armNextUpcoming`），
     `restoreSnooze` 用广播请求码 1005 恢复贪睡。正式闹钟和贪睡分别使用查看入口 1001、1018。只有系统下一次闹钟的时刻及入口均匹配且尚未到点时才复用。正式闹钟还要排除同刻的旧版贪睡。仅贪睡到点时保留后面的正式广播和倒计时。
+    通知取消以当前等待投递的时刻为准，到点后仍可跳过或结束贪睡。正式闹钟还须核对整组来源 ID。
     首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
     `upcoming_local_times` 和 `skipped_local_times` 分别保留排程和跳过记录的本地设定时间。换时区时只换算仍在队列中的来源，夏令时顺延后同刻触发的来源可以重新分开。排程只读当前时区未来的跳过记录，保存时清理在所有时区均已过期的记录。贪睡使用绝对时刻。
     **重启后不解锁也能排、能响**（v2.0.3）：`BootReceiver` / `AlarmReceiver` / `AlarmSoundService` 标了 `directBootAware`，引擎 prefs 在设备加密存储（见下）。

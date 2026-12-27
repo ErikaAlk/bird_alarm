@@ -249,6 +249,18 @@ class ScheduleTest {
     }
 
     @Test
+    fun `到点后仍可跳过等待投递的一轮且旧通知不能取消下一轮`() {
+        val at = ms(9, 28, 7, 0)
+        val now = at + 6_000L
+        assertTrue(matchesAlarm(at, at, now, countdown = false))
+        assertFalse(matchesAlarm(at, at, now, countdown = true))
+        assertTrue(matchesPendingAlarm(at, at))
+        assertFalse(matchesPendingAlarm(at, at + 60_000L))
+        assertFalse(matchesPendingAlarm(at, 0L))
+        assertFalse(matchesPendingAlarm(0L, 0L))
+    }
+
+    @Test
     fun `已续排时拒绝重复广播以及过期的通知操作`() {
         val first = ms(9, 28, 7, 0)
         val second = ms(9, 28, 7, 3)

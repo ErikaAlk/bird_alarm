@@ -264,9 +264,11 @@ internal fun regularQueue(
     return times
 }
 
-/** 同一时刻的两路广播只消费一次，迟到的通知动作不能操作新一轮闹钟。 */
+/** 已到点但尚未收到响铃广播时，用户仍可取消当前这一轮。 */
+internal fun matchesPendingAlarm(at: Long, expected: Long): Boolean = at > 0 && at == expected
+
 fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
-    at > 0 && at == expected && (if (countdown) at > now else at <= now)
+    matchesPendingAlarm(at, expected) && (if (countdown) at > now else at <= now)
 
 // 广播已通过来源校验。续排会移除所有到点的时刻，贪睡先送达时也要保留正式闹钟的来源。
 internal fun regularTriggerForRing(snooze: Boolean, regularAt: Long, now: Long): Long? =
