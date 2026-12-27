@@ -12,6 +12,24 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `恢复配置保留本机待取消地址并排除恢复后仍联动的地址`() {
+        val old = "https://old.example.org"
+        val active = "https://active.example.org"
+        val local = LightHistory(old, directDeviceKey("A", old), setOf(active), 123L, "plan", "1000")
+        val restored = LightHistory.decode(local.encode()).restored(active, directDeviceKey("B", active), 1000L)
+        assertEquals(setOf(old), restored.pending)
+        assertEquals(86401000L, restored.retryUntil)
+        assertNull(restored.told)
+        assertEquals("plan", restored.direct)
+        assertEquals(restored, restored.restored(active, restored.device, 2000L))
+        assertNull(local.restored(old, directDeviceKey("B", old), 1000L).told)
+        val disabled = local.restored(null, local.device, 1000L)
+        assertEquals(setOf(old, active), disabled.pending)
+        assertEquals("1000", disabled.told)
+        assertEquals(local, local.restored(old, local.device, 1000L))
+    }
+
+    @Test
     fun `光闹钟地址支持默认端口和局域网自定义端口并拦截越界端口`() {
         assertNull(lightEndpointError("  "))
         assertNull(lightEndpointError(" HTTPS://example.org/api/webhook/test "))

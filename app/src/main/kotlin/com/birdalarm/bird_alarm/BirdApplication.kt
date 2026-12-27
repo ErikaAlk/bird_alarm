@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 internal object BirdBackupHooks : BackupHooks {
     override fun includePreference(name: String, key: String) =
-        name != "bird_alarm_native" && key != Store.KEY_UNLINK && key != Store.KEY_UNLINK_RETRY && key != Store.KEY_DIRECT
+        name != "bird_alarm_native" && key !in LocalLightHistory.localKeys
 
     override fun exportSecrets(context: Context): JSONObject {
         val raw = context.getSharedPreferences("bird_alarm_app", Context.MODE_PRIVATE)
@@ -24,6 +24,8 @@ internal object BirdBackupHooks : BackupHooks {
         val sounds = restoreRecordings(BirdSound.listFromJson(raw), context.dataDir, secrets)
         check(prefs.edit().putString("bird_alarm_library", BirdSound.listToJson(sounds)).commit())
     }
+
+    override fun afterFilesRestored(context: Context) = LocalLightHistory.restore(context)
 }
 
 class BirdApplication : Application() {
@@ -54,8 +56,12 @@ class BirdApplication : Application() {
                     .remove(AlarmControl.SKIPPED_IDS).remove(AlarmControl.SKIPPED_LOCAL).apply()
             }
             Store.init(this, syncOnStart = false)
-            Store.scope.launch { Store.syncAfterRestore(); backup.finishRestore() }
-        }
+            Store.scope.launch {
+                Store.syncAfterRestore()
+                backup.finishRestore()
+                LocalLightHistory.observe(this@BirdApplication)
+            }
+        } else LocalLightHistory.observe(this)
     }
 
     override fun onCreate() {
