@@ -199,6 +199,13 @@ internal fun alternateNames(title: String, english: String, scientific: String):
         .filter { it.isNotEmpty() && !it.equals(title.trim(), ignoreCase = true) }
         .distinctBy { it.lowercase() }
 
+/** 按完整音库排序，搜索或文件暂时不可读时仍能认出同一条录音。 */
+internal fun recordingOrdinals(library: List<BirdSound>): Map<String, Int> = buildMap {
+    for (group in library.groupBy { it.cnName.trim().lowercase() }.values) {
+        if (group.size > 1) group.forEachIndexed { index, sound -> put(sound.id, index + 1) }
+    }
+}
+
 internal fun searchRecordings(query: String, library: List<BirdSound>): Pair<List<BirdSound>, List<BirdSound>> {
     val term = query.trim()
     if (term.isEmpty()) return emptyList<BirdSound>() to library
