@@ -57,8 +57,8 @@ import click.erikaalk.coloroskit.tokens.CoTypeStyle
 import click.erikaalk.coloroskit.tokens.Themed
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.countdownRefreshMillis
-import com.birdalarm.bird_alarm.nextRingStatus
 import kotlinx.coroutines.delay
+import java.time.Duration
 import java.time.LocalDateTime
 
 /** 设计规范版本（全局 DESIGN.md 第 17 章）。规范升版要整套重过，改完才动它。 */
@@ -212,15 +212,15 @@ fun IconButton(glyph: Glyph, contentDescription: String, onClick: () -> Unit, ti
 }
 
 @Composable
-internal fun rememberRingStatus(): State<String> {
+internal fun rememberRingRemaining(): State<Duration?> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val initial = remember { nextRingStatus(Store.nextRingRemaining(System.currentTimeMillis())) }
+    val initial = remember { Store.nextRingRemaining(System.currentTimeMillis()) }
     return produceState(initial, lifecycle, Store.alarms, Store.calendarVersion) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val now = System.currentTimeMillis()
                 val remaining = Store.nextRingRemaining(now)
-                value = nextRingStatus(remaining)
+                value = remaining
                 if (remaining == null) break
                 val refreshAt = now + countdownRefreshMillis(remaining)
                 delay((refreshAt - System.currentTimeMillis()).coerceAtLeast(1L))

@@ -72,6 +72,7 @@ import com.birdalarm.bird_alarm.BirdAlarm
 import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.RepeatRule
 import com.birdalarm.bird_alarm.Store
+import com.birdalarm.bird_alarm.nextRingStatus
 import com.birdalarm.bird_alarm.hhmm
 import com.birdalarm.bird_alarm.repeatText
 import com.birdalarm.bird_alarm.weekdayShort
@@ -111,10 +112,10 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
         canSchedule = Permissions.canSchedule(activity)
         onPauseOrDispose { }
     }
-    val needsAccess = !canSchedule && alarms.any { it.enabled }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") {
-            if (needsAccess) {
+            val remaining by rememberRingRemaining()
+            if (!canSchedule && (remaining != null || alarms.any { it.enabled })) {
                 CardGroup {
                     row { position ->
                         CoListItem(
@@ -126,8 +127,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
                 }
                 Spacer(Modifier.height(AlarmCardGap))
             } else {
-                val status by rememberRingStatus()
-                StatusLine(status)
+                StatusLine(nextRingStatus(remaining))
             }
         }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }

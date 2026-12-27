@@ -115,6 +115,7 @@ class AlarmReceiver : BroadcastReceiver() {
             title: String = "🐦 鸟瘾闹钟即将响起",
             text: String = "鸟鸣闹钟即将在设定时间响起",
             snooze: Boolean = false,
+            blocked: Boolean = false,
         ) {
             if (triggerAt <= 0L) return
             val notificationManager =
@@ -166,13 +167,15 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(triggerAt)
-                .setShowWhen(true)
+                .setShowWhen(!blocked)
                 .setContentIntent(contentIntent)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, if (snooze) "结束贪睡" else "跳过本次", cancelIntent)
-                // 显示一个动态倒计时（剩余 X 分 X 秒）。
-                .setUsesChronometer(true)
-                .setChronometerCountDown(true)
-            requestPromotedOngoing(builder)
+            if (blocked) {
+                builder.setTimeoutAfter((triggerAt - System.currentTimeMillis()).coerceAtLeast(1L))
+            } else {
+                builder.setUsesChronometer(true).setChronometerCountDown(true)
+                requestPromotedOngoing(builder)
+            }
             notificationManager.notify(if (snooze) SNOOZE_NOTIFICATION_ID else COUNTDOWN_NOTIFICATION_ID, builder.build())
         }
 
