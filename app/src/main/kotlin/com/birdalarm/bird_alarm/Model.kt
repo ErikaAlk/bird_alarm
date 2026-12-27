@@ -161,17 +161,20 @@ fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null els
 /**
  * 某个闹钟在 (from, from+366 天) 内的下一次响铃；找不到返回 null。
  * 窗口取一年：「节假日」这类规则相邻两次可能隔好几天（旧的 8 天窗口会让闹钟被静默取消）。
- * [skip] 包含从倒计时通知提前关闭的所有时刻。
+ * [skip] 保存每个跳过时刻对应的闹钟 ID，空集合表示旧版按整个时刻跳过。
  */
 fun BirdAlarm.nextOccurrence(
-    from: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
+    from: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
     zone: ZoneId = ZoneId.systemDefault(), afterMillis: Long = from.epochMillis(zone),
 ): LocalDateTime? {
     for (offset in 0L until 366L) {
         val day = from.toLocalDate().plusDays(offset)
         // 春季不存在的时间顺延，秋季重复的时间只取第一次。
         val at = day.atTime(timeOn(day) ?: continue).atZone(zone)
-        if (at.toInstant().toEpochMilli() <= afterMillis || at.toLocalDateTime() in skip) continue
+        val millis = at.toInstant().toEpochMilli()
+        if (millis <= afterMillis) continue
+        val ids = skip[millis]
+        if (ids != null && (ids.isEmpty() || id in ids)) continue
         return at.toLocalDateTime()
     }
     return null
@@ -193,7 +196,7 @@ internal fun remainingTriggers(queue: List<Long>, throughMillis: Long): List<Lon
 
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */
 fun nextEnabledOccurrence(
-    alarms: List<BirdAlarm>, after: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
+    alarms: List<BirdAlarm>, after: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
     zone: ZoneId = ZoneId.systemDefault(), afterMillis: Long = after.epochMillis(zone),
 ): Pair<LocalDateTime, BirdAlarm>? =
     alarms.asSequence().filter { it.enabled }
@@ -205,24 +208,67 @@ fun nextEnabledOccurrence(
  * 原生据此续排下一次，不用打开 App；光闹钟也按它推亮灯时刻。
  */
 fun upcomingOccurrences(
-    alarms: List<BirdAlarm>, now: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
+    alarms: List<BirdAlarm>, now: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
     count: Int = 8, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = now.epochMillis(zone),
-): List<Pair<LocalDateTime, BirdAlarm>> {
+): List<Pair<LocalDateTime, BirdAlarm>> =
+    upcomingGroups(alarms, now, skip, count, zone, nowMillis).map { (time, group) -> time to group.first() }
+
+internal fun upcomingGroups(
+    alarms: List<BirdAlarm>, now: LocalDateTime, skip: Map<Long, Set<String>> = emptyMap(),
+    count: Int = 8, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = now.epochMillis(zone),
+): List<Pair<LocalDateTime, List<BirdAlarm>>> {
     if (count <= 0) return emptyList()
     val enabled = alarms.filter { it.enabled }
     val candidates = enabled.map { it.nextOccurrence(now, skip, zone, nowMillis) }.toMutableList()
-    val result = ArrayList<Pair<LocalDateTime, BirdAlarm>>()
+    val result = ArrayList<Pair<LocalDateTime, List<BirdAlarm>>>()
     while (result.size < count) {
         val next = candidates.minWithOrNull(nullsLast<LocalDateTime>()) ?: break
-        // 同时响铃沿用列表中第一个闹钟的标签，只推进本轮到点的闹钟。
-        result += next to enabled[candidates.indexOf(next)]
-        if (result.size == count) break
+        // 同一时刻只响一次，保留全部来源供通知跳过，首项仍用于标签和贪睡。
+        val group = mutableListOf<BirdAlarm>()
         val after = next.epochMillis(zone)
         for (i in candidates.indices) {
-            if (candidates[i] == next) candidates[i] = enabled[i].nextOccurrence(next, skip, zone, after)
+            if (candidates[i] != next) continue
+            group += enabled[i]
+            if (result.size + 1 < count) candidates[i] = enabled[i].nextOccurrence(next, skip, zone, after)
         }
+        result += next to group
     }
     return result
+}
+
+private fun mergeTriggerIds(prior: Set<String>?, ids: Set<String>): Set<String> =
+    when {
+        prior == null -> ids
+        prior.isEmpty() || ids.isEmpty() -> emptySet()
+        else -> prior + ids
+    }
+
+internal fun skipGroup(previous: Map<Long, Set<String>>, at: Long, ids: Set<String>): Map<Long, Set<String>> =
+    previous + (at to mergeTriggerIds(previous[at], ids))
+
+// 续排只推进时刻表。换算前先排除已响或已跳过的来源，避免夏令时跳时合并后重新选中它们。
+internal fun remapQueuedIds(queue: List<Long>, groups: Map<Long, Set<String>>, convert: (Long) -> Long) =
+    remapTriggerIds(groups.filterKeys { it in queue }, convert)
+
+internal fun remapTriggerIds(groups: Map<Long, Set<String>>, convert: (Long) -> Long): Map<Long, Set<String>> {
+    val result = mutableMapOf<Long, Set<String>>()
+    for ((time, ids) in groups.toSortedMap()) {
+        val at = convert(time)
+        result[at] = mergeTriggerIds(result[at], ids)
+    }
+    return result
+}
+
+internal fun encodeTriggerIds(groups: Map<Long, Set<String>>): String = JSONObject().apply {
+    for ((time, ids) in groups) put(time.toString(), JSONArray(ids.toList()))
+}.toString()
+
+internal fun decodeTriggerIds(raw: String): Map<Long, Set<String>> {
+    val json = JSONObject(raw)
+    return json.keys().asSequence().associate { key ->
+        val ids = json.getJSONArray(key)
+        key.toLong() to (0 until ids.length()).mapTo(linkedSetOf()) { ids.getString(it) }
+    }
 }
 
 /** 刚刚（12 小时内）响过的那个闹钟：响铃页拿它显示标签。贪睡后再响时它还是原来那个。 */

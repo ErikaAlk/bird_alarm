@@ -54,7 +54,8 @@ class BirdApplication : Application() {
         if (backup.wasRestored || backup.wasCancelled) {
             if (backup.wasRestored) {
                 AlarmControl.cancel(this)
-                nativePrefs(this).edit().remove("skip_trigger_at").remove(AlarmControl.SKIPPED).apply()
+                nativePrefs(this).edit().remove("skip_trigger_at").remove(AlarmControl.SKIPPED)
+                    .remove(AlarmControl.SKIPPED_IDS).apply()
             }
             Store.init(this, syncOnStart = false)
             Store.scope.launch { Store.syncAfterRestore(); backup.finishRestore() }
