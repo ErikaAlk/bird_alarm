@@ -342,7 +342,8 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
 
 @Composable
 private fun rememberApiKeyPrompt(): () -> Unit {
-    var visible by rememberSaveable { mutableStateOf(false) }
+    // 响铃移除面板时同步清除打开状态，查询条件由页面独立保存。
+    var visible by remember { mutableStateOf(false) }
     if (visible) ApiKeySheet(required = true) { visible = false }
     return { visible = true }
 }
