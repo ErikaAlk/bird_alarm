@@ -69,6 +69,12 @@ data class BirdAlarm(
         const val DEFAULT_LABEL = "鸟鸣唤醒"
         val DEFAULT_NO_EARLY: LocalTime = LocalTime.of(8, 30)
 
+        internal fun initial(activeId: String?, sources: JSONObject, now: Long): BirdAlarm {
+            val id = activeId ?: sources.keys().asSequence().map { sources.getString(it) }
+                .distinct().singleOrNull() ?: "${now * 1000}"
+            return BirdAlarm(id, LocalTime.of(7, 30), setOf(1, 2, 3, 4, 5), RepeatRule.Weekdays, true, "工作日鸟鸣")
+        }
+
         fun fromJson(json: JSONObject): BirdAlarm = BirdAlarm(
             id = json.getString("id"),
             time = LocalTime.of(json.optInt("hour", 7), json.optInt("minute", 0)),
@@ -178,6 +184,13 @@ fun awaitingDelivery(first: Long?, now: Long): Boolean = first != null && first 
 fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
     at > 0 && at == expected && (if (countdown) at > now else at <= now)
 
+// 广播已通过来源校验。续排会移除所有到点的时刻，贪睡先送达时也要保留正式闹钟的来源。
+internal fun regularTriggerForRing(snooze: Boolean, regularAt: Long, now: Long): Long? =
+    regularAt.takeIf { !snooze || it in 1L..now }
+
+internal fun remainingTriggers(queue: List<Long>, throughMillis: Long): List<Long> =
+    queue.dropWhile { it <= throughMillis }
+
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */
 fun nextEnabledOccurrence(
     alarms: List<BirdAlarm>, after: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
@@ -195,14 +208,19 @@ fun upcomingOccurrences(
     alarms: List<BirdAlarm>, now: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),
     count: Int = 8, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = now.epochMillis(zone),
 ): List<Pair<LocalDateTime, BirdAlarm>> {
+    if (count <= 0) return emptyList()
+    val enabled = alarms.filter { it.enabled }
+    val candidates = enabled.map { it.nextOccurrence(now, skip, zone, nowMillis) }.toMutableList()
     val result = ArrayList<Pair<LocalDateTime, BirdAlarm>>()
-    var cursor = now
-    var after = nowMillis
-    repeat(count) {
-        val next = nextEnabledOccurrence(alarms, cursor, skip, zone, after) ?: return result
-        result += next
-        cursor = next.first
-        after = cursor.epochMillis(zone)
+    while (result.size < count) {
+        val next = candidates.minWithOrNull(nullsLast<LocalDateTime>()) ?: break
+        // 同时响铃沿用列表中第一个闹钟的标签，只推进本轮到点的闹钟。
+        result += next to enabled[candidates.indexOf(next)]
+        if (result.size == count) break
+        val after = next.epochMillis(zone)
+        for (i in candidates.indices) {
+            if (candidates[i] == next) candidates[i] = enabled[i].nextOccurrence(next, skip, zone, after)
+        }
     }
     return result
 }

@@ -15,6 +15,34 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `播放准备期间到点的正式闹钟仍须送达`() {
+        val queue = listOf(999L, 1000L, 1001L)
+        assertEquals(listOf(1000L, 1001L), remainingTriggers(queue, 999L))
+        assertEquals(listOf(1001L), remainingTriggers(queue, 1000L))
+        assertEquals(emptyList<Long>(), remainingTriggers(queue, 1001L))
+    }
+
+    @Test
+    fun `默认闹钟沿用旧版贪睡或排程中的来源`() {
+        val sources = org.json.JSONObject().put("1000", "a").put("2000", "a")
+        assertEquals("a", BirdAlarm.initial(null, sources, 42L).id)
+        assertEquals("b", BirdAlarm.initial("b", sources, 42L).id)
+        val fresh = BirdAlarm.initial(null, org.json.JSONObject(), 42L)
+        assertEquals("42000", fresh.id)
+        assertEquals(fresh, BirdAlarm.listFromJson(BirdAlarm.listToJson(listOf(fresh))).single())
+        assertEquals(emptyList<BirdAlarm>(), BirdAlarm.listFromJson("[]"))
+    }
+
+    @Test
+    fun `贪睡与正式闹钟同时到期时广播顺序不改变来源`() {
+        assertEquals(1000L, regularTriggerForRing(false, 1000L, 1000L))
+        assertEquals(1000L, regularTriggerForRing(true, 1000L, 1000L))
+        assertEquals(1000L, regularTriggerForRing(true, 1000L, 1100L))
+        assertEquals(null, regularTriggerForRing(true, 1001L, 1000L))
+        assertEquals(null, regularTriggerForRing(true, 0L, 1000L))
+    }
+
+    @Test
     fun `跨夏令时的日出按实际分钟数提前`() {
         val zone = ZoneId.of("Europe/Berlin")
         val ring = LocalDateTime.of(2026, 3, 29, 3, 10)

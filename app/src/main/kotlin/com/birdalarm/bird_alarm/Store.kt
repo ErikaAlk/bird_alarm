@@ -159,8 +159,9 @@ object Store {
         migrateFromFlutter()
         settings = readSettings()
         if (settings.fadeInSeconds > 0) lastFadeIn = settings.fadeInSeconds
-        alarms = prefs.getString(KEY_ALARMS, null)?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
-            ?: listOf(BirdAlarm("${System.currentTimeMillis() * 1000}", LocalTime.of(7, 30), setOf(1, 2, 3, 4, 5), RepeatRule.Weekdays, true, "工作日鸟鸣"))
+        val storedAlarms = prefs.getString(KEY_ALARMS, null)
+        alarms = storedAlarms?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
+            ?: initialAlarms(save = storedAlarms == null)
         library = BirdAlarmAssets.starters + (prefs.getString(KEY_LIBRARY, null)?.let { runCatching { BirdSound.listFromJson(it) }.getOrNull() }.orEmpty())
         ringingAsset = AlarmControl.ringingAsset(app)
         if (syncOnStart && ringingAsset == null) {
@@ -182,6 +183,16 @@ object Store {
                 resync()
             }
         }
+    }
+
+    private fun initialAlarms(save: Boolean): List<BirdAlarm> {
+        // 旧版在首次编辑前只把默认闹钟的 ID 写进了引擎。
+        val engine = nativePrefs(app)
+        val active = engine.getString(AlarmControl.ACTIVE_ID, null)
+        val sources = JSONObject(engine.getString(AlarmControl.SOURCES, "{}")!!)
+        val initial = listOf(BirdAlarm.initial(active, sources, System.currentTimeMillis()))
+        if (save) prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(initial)).apply()
+        return initial
     }
 
     /** Flutter 版的数据（闹钟、音库、设置、照片和节假日缓存）只搬一次；原文件留着不删。 */
