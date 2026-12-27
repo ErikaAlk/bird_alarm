@@ -1,11 +1,29 @@
 package com.birdalarm.bird_alarm
 
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 
 /** 灯开始亮之后这段时间内不改它的设置：日出最长持续 30 分钟，改时间会打断正在亮的日出。HA 侧用同一个值。 */
 const val LIGHT_GLOW_MINUTES = 40L
+
+internal fun directDeviceKey(bindId: String, endpoint: String): String =
+    java.util.UUID.nameUUIDFromBytes("$bindId\n$endpoint".toByteArray()).toString()
+
+internal fun pendingDirectEndpoint(
+    linked: Boolean, endpoint: String, bindId: String, pending: Set<String>, device: String?,
+): String? {
+    if (bindId.isBlank() || device == null || linked && endpoint.isNotBlank()) return null
+    return pending.singleOrNull { device == directDeviceKey(bindId, it) }
+}
+
+internal fun unlinkRetryDelay(pending: Set<String>, retryUntil: Long, now: Long, direct: String?): Duration? = when {
+    pending.isEmpty() -> null
+    retryUntil > now -> Duration.ofMinutes(30)
+    direct in pending -> Duration.ofHours(6)
+    else -> null
+}
 
 /** 灯里只有一个“日出唤醒”（一个时刻加星期），这是它现在该有的样子。 */
 sealed interface LightPlan {

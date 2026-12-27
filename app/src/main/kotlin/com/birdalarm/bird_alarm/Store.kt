@@ -142,11 +142,25 @@ object Store {
     fun needsLightSync(context: Context): Boolean {
         val saved = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
         return (saved.getBoolean(KEY_LIGHT, false) && lightEndpoint(saved.getString(KEY_WEBHOOK, null).orEmpty()) != null) ||
-            shouldRetryUnlink(saved)
+            unlinkDelay(saved) != null
     }
 
-    private fun shouldRetryUnlink(saved: SharedPreferences) =
-        saved.getLong(KEY_UNLINK_RETRY, 0L) > System.currentTimeMillis() && !saved.getStringSet(KEY_UNLINK, null).isNullOrEmpty()
+    fun nextLightCheck(context: Context): Duration =
+        unlinkDelay(context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)) ?: LIGHT_RECHECK
+
+    private fun pendingDirect(saved: SharedPreferences): String? {
+        val record = saved.getString(KEY_DIRECT, null) ?: return null
+        return pendingDirectEndpoint(
+            saved.getBoolean(KEY_LIGHT, false), saved.getString(KEY_WEBHOOK, null).orEmpty(),
+            saved.getString(KEY_BIND_ID, null).orEmpty(), saved.getStringSet(KEY_UNLINK, null).orEmpty(),
+            JSONObject(record).getString("device"),
+        )
+    }
+
+    private fun unlinkDelay(saved: SharedPreferences) = unlinkRetryDelay(
+        saved.getStringSet(KEY_UNLINK, null).orEmpty(), saved.getLong(KEY_UNLINK_RETRY, 0L),
+        System.currentTimeMillis(), pendingDirect(saved),
+    )
 
     private fun lightEndpoint(url: String) = runCatching { URI(url) }.getOrNull()
         ?.takeIf { it.scheme in listOf("http", "https") && !it.host.isNullOrEmpty() }
@@ -390,15 +404,18 @@ object Store {
         null
     }
 
-    private suspend fun unlinkPrevious() {
+    private suspend fun unlinkPrevious(background: Boolean) {
         val stop = JSONObject().put("linked", false).put("times", JSONArray()).toString()
+        val expired = prefs.getLong(KEY_UNLINK_RETRY, 0L) <= System.currentTimeMillis()
         for (old in pendingUnlinks.toList()) {
+            if (background && expired && old != pendingDirect(prefs)) continue
             if (old !in pendingUnlinks || old == settings.lightWebhook && settings.lightSync) continue
             if (postLight(old, stop) == 200) {
-                prefs.edit().putStringSet(KEY_UNLINK, pendingUnlinks - old).apply()
-                if (!settings.lightSync && old == settings.lightWebhook) prefs.edit().remove(KEY_DIRECT).apply()
+                val editor = prefs.edit().putStringSet(KEY_UNLINK, pendingUnlinks - old)
+                if (pendingDirect(prefs) == old) editor.remove(KEY_DIRECT)
+                editor.apply()
                 lastLightPush = null
-            } else {
+            } else if (!background) {
                 toast("未能通知原来的 HA 停止联动，旧计划可能仍会亮灯")
             }
         }
@@ -411,19 +428,26 @@ object Store {
      * 单独一把锁：联网和蓝牙可能要等几十秒，不能挡住排闹钟。
      */
     private suspend fun pushLight(force: Boolean = false): Unit = lightLock.withLock {
-        if (pendingUnlinks.isNotEmpty()) unlinkPrevious()
+        if (pendingUnlinks.isNotEmpty()) unlinkPrevious(background = force)
         val linked = settings.lightSync
         val url = settings.lightWebhook
         val revision = lightRevision
         val uri = lightEndpoint(url)
-        if (!linked && uri != null && url in pendingUnlinks && prefs.contains(KEY_DIRECT)) {
-            LightSync.schedule(app, LIGHT_RETRY)
-            cancelDirectIfOffline(uri, revision)
+        val cancelUri = pendingDirect(prefs)?.let(::lightEndpoint)
+        if (cancelUri != null) {
+            unlinkDelay(prefs)?.let { LightSync.schedule(app, it) }
+            cancelDirectIfOffline(cancelUri, revision, background = force)
             if (revision != lightRevision) return@withLock
         }
-        if (!linked && !prefs.contains(KEY_DIRECT)) lightTold = emptyList()
         if (!linked || uri == null) {
-            if (shouldRetryUnlink(prefs)) LightSync.schedule(app, LIGHT_RETRY) else LightSync.cancel(app)
+            // 只保护正在亮的日出，其他旧地址尚未回应不代表未来时刻仍会执行。
+            if (!prefs.contains(KEY_DIRECT)) {
+                val told = lightTold
+                val active = lightTimes(emptyList(), told, System.currentTimeMillis())
+                if (active != told) lightTold = active
+            }
+            val retry = unlinkDelay(prefs)
+            if (retry != null) LightSync.schedule(app, retry) else LightSync.cancel(app)
         }
         if (uri == null) {
             lastLightPush = null
@@ -455,7 +479,7 @@ object Store {
                 next == null -> "$hhmm 已推送，暂无要亮灯的闹钟"
                 else -> "$hhmm 已推送，下次亮灯 ${shortDateTime(next)}"
             }
-            LightSync.schedule(app, if (shouldRetryUnlink(prefs)) LIGHT_RETRY else LIGHT_RECHECK)
+            LightSync.schedule(app, unlinkDelay(prefs) ?: LIGHT_RECHECK)
             return@withLock
         }
         lastLightPush = null
@@ -470,17 +494,14 @@ object Store {
         }
     }
 
-    private fun savedDirect(): LightPlan.On? {
+    private fun savedDirect(endpoint: String = settings.lightWebhook): LightPlan.On? {
         val saved = JSONObject(prefs.getString(KEY_DIRECT, null) ?: return null)
-        if (saved.getString("device") != directDeviceKey(settings.lightBindId, settings.lightWebhook)) return null
+        if (saved.getString("device") != directDeviceKey(settings.lightBindId, endpoint)) return null
         return LightPlan.On(LocalDateTime.parse(saved.getString("next")), saved.getInt("days"))
     }
 
-    private fun directDeviceKey(bindId: String, endpoint: String): String =
-        java.util.UUID.nameUUIDFromBytes("$bindId\n$endpoint".toByteArray()).toString()
-
-    private suspend fun cancelDirectIfOffline(uri: URI, revision: Long) {
-        val expected = savedDirect() ?: return
+    private suspend fun cancelDirectIfOffline(uri: URI, revision: Long, background: Boolean) {
+        val expected = savedDirect(uri.toString()) ?: return
         val bindId = settings.lightBindId
         if (withContext(Dispatchers.IO) { haOnline(uri) } || revision != lightRevision) return
         val now = LocalDateTime.now()
@@ -489,9 +510,11 @@ object Store {
             writeLightPlan(app, bindId, LightPlan.Off, expected) {
                 revision == lightRevision && !expected.isGlowing(LocalDateTime.now())
             }
-            if (revision == lightRevision) prefs.edit().remove(KEY_DIRECT).apply()
+            if (revision == lightRevision) {
+                prefs.edit().remove(KEY_DIRECT).remove(KEY_LIGHT_TOLD).apply()
+            }
         } catch (e: LightClockException) {
-            if (revision == lightRevision) toast("未能关闭光闹钟：${e.message}")
+            if (!background && revision == lightRevision) toast("未能关闭光闹钟：${e.message}")
         }
     }
 
@@ -554,7 +577,8 @@ object Store {
                 previous.next.toLocalTime() == plan.next.toLocalTime() && previous.weekdays == plan.weekdays
             val record = if (plan is LightPlan.On && owned) JSONObject()
                 .put("device", directDeviceKey(bindId, endpoint)).put("next", plan.next.toString()).put("days", plan.weekdays).toString() else null
-            prefs.edit().putString(KEY_DIRECT, record).apply()
+            // 新地址读到相同设置时并未写灯，保留旧地址写入的凭据供取消时核对。
+            if (record != null || previous != null) prefs.edit().putString(KEY_DIRECT, record).apply()
             if (!changed && plan == LightPlan.Off && revision == lightRevision) {
                 lightStatus = "$hhmm 灯上的设置已改变，已保留当前设置"
                 lightTold = emptyList()
@@ -662,7 +686,7 @@ object Store {
         scope.launch { pushLight() }
     }
 
-    // HA 只下发未来 24 小时的日出。地址长期不可用时停止单独唤醒，保留待取消记录供下次使用应用时重试。
+    // HA 只下发未来 24 小时的日出。手机直连写入的星期计划会持续重复，需独立核对。
     private fun SharedPreferences.Editor.saveUnlinks(pending: Set<String>) {
         putStringSet(KEY_UNLINK, pending)
         if (pending.isEmpty()) remove(KEY_UNLINK_RETRY)

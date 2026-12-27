@@ -12,6 +12,28 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `清空地址后仅取消本机写给原绑定设备的日出`() {
+        val pending = setOf("old", "other")
+        val device = directDeviceKey("lamp", "old")
+        assertEquals("old", pendingDirectEndpoint(true, "", "lamp", pending, device))
+        assertEquals("old", pendingDirectEndpoint(false, "", "lamp", pending, device))
+        assertEquals("old", pendingDirectEndpoint(false, "other", "lamp", pending, device))
+        assertNull(pendingDirectEndpoint(true, "new", "lamp", pending, device))
+        assertNull(pendingDirectEndpoint(false, "old", "different", pending, device))
+        assertNull(pendingDirectEndpoint(false, "", "lamp", setOf("other"), device))
+    }
+
+    @Test
+    fun `直连日出按星期重复即使超过 HA 取消期限仍需复查`() {
+        val pending = setOf("old")
+        assertEquals(java.time.Duration.ofHours(6), unlinkRetryDelay(pending, 10, 11, "old"))
+        assertNull(unlinkRetryDelay(pending, 10, 11, null))
+        assertEquals(java.time.Duration.ofMinutes(30), unlinkRetryDelay(pending, 10, 9, null))
+        assertNull(unlinkRetryDelay(emptySet(), 10, 9, null))
+        assertNull(unlinkRetryDelay(pending, 10, 11, "unrelated"))
+    }
+
+    @Test
     fun `春季跳时后保护仍在亮灯的日出`() {
         val zone = java.time.ZoneId.of("Europe/Berlin")
         val start = LocalDateTime.of(2026, 3, 29, 1, 50)
@@ -111,6 +133,7 @@ class LightClockTest {
             lightTimes(upcomingOccurrences(alarms, now), told.map { it.epochMillis() }, now.epochMillis()).map(::millisToLocal)
         assertEquals(listOf(at(28, 6, 50), at(29, 6, 50)), times(at(28, 7, 5), listOf(alarm)).take(2))
         assertEquals(listOf(at(28, 6, 50)), times(at(28, 6, 55), emptyList()))
+        assertEquals(emptyList<LocalDateTime>(), times(at(28, 6, 45), emptyList()))
         // 亮完 40 分钟后不再保留
         assertEquals(at(29, 6, 50), times(at(28, 7, 30), listOf(alarm)).first())
         // 没告诉过灯的，亮灯时刻已过就不补
