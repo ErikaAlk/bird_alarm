@@ -283,7 +283,7 @@ object Store {
 
     fun onTimingChanged() { calendarVersion++ }
 
-    private fun skipped() = AlarmControl.skippedTriggers(app).mapTo(mutableSetOf(), ::millisToLocal)
+    private fun skipped() = AlarmControl.skippedTriggers(app)
 
     /** 把接下来几次响铃交给原生引擎，再推给光闹钟。 */
     fun sync() {
@@ -329,11 +329,11 @@ object Store {
         val now = System.currentTimeMillis()
         val first = readUpcomingTriggers(app).firstOrNull()
         if (awaitingDelivery(first, now)) return@withLock
-        val upcoming = upcomingOccurrences(alarms, millisToLocal(now), skipped(), nowMillis = now)
+        val upcoming = upcomingGroups(alarms, millisToLocal(now), skipped(), nowMillis = now)
         if (upcoming.isEmpty()) {
             AlarmControl.cancelRegular(app)
         } else {
-            val times = upcoming.associate { (time, alarm) -> time.epochMillis() to alarm.id }
+            val times = upcoming.associate { (time, group) -> time.epochMillis() to group.mapTo(linkedSetOf()) { it.id } }
             val arm = !ringing || clockChanged || first != times.keys.first()
             AlarmControl.schedule(app, times, arm)
         }

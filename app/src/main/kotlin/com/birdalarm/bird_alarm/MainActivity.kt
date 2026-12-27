@@ -31,7 +31,9 @@ class MainActivity : ComponentActivity() {
     // SharedPreferences 只弱引用监听器，所以放在字段里
     private val ringingListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == null || key == "ringing_asset" || key == AlarmControl.ACTIVE_ID) Store.onRinging(prefs.getString("ringing_asset", null))
-        if (key == AlarmControl.SKIPPED || key == AlarmSoundService.SNOOZE_UNTIL) Store.onTimingChanged()
+        if (key == AlarmControl.SKIPPED_IDS || key == AlarmControl.SKIPPED || key == AlarmSoundService.SNOOZE_UNTIL) {
+            Store.onTimingChanged()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

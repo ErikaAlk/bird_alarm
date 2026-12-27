@@ -48,7 +48,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     对照用 `pm disable com.birdalarm.bird_alarm/.BootReceiver`，**等它写进 `/data/system/users/0/package-restrictions.xml` 再重启**，否则停用没落盘、重启后照样生效。
     2026-09-26 在 API 36 模拟器上实测：`adb install -r` 本身不清闹钟（停用接收器照样在），`MY_PACKAGE_REPLACED` 只是兜底。
     **ColorOS 真机上覆盖安装会清掉闹钟**（2026-12-25，PJZ110）：熄屏时安装，一分半钟后进程仍未启动、闹钟一个不剩，打开 App 才补排。用 adb 装完必须启动一次 App。
-  - `AlarmReceiver.kt`：正式闹钟的两路广播按 `upcoming_triggers` 首项核对，贪睡按 `snooze_until` 核对。先验证来源和时刻再撤销排程。正式倒计时通知 1010，贪睡通知 1017。跳过记录保存在 `skipped_triggers`，兼容旧的 `skip_trigger_at`。排程时将时刻与闹钟 ID 保存到 `upcoming_alarm_ids`，响铃后 `active_alarm_id` 跟踪贪睡来源。
+  - `AlarmReceiver.kt`：正式闹钟的两路广播按 `upcoming_triggers` 首项核对，贪睡按 `snooze_until` 核对。先验证来源和时刻再撤销排程。正式倒计时通知 1010，贪睡通知 1017。`upcoming_alarm_groups` 保存每次响铃的全部闹钟 ID，`skipped_alarm_ids` 按时刻记录已跳过的 ID。旧版 `skipped_triggers`、`skip_trigger_at` 仍按整个时刻跳过。`upcoming_alarm_ids` 保存首个闹钟 ID，响铃后 `active_alarm_id` 跟踪贪睡来源。
   - `AlarmSoundService.kt`：前台服务，持续播放 + 响铃通知（id=`1001`，唯一）+ 贪睡（`ACTION_SNOOZE`，5 分钟）。只在真正响铃时存在；`ACTION_ARM` 只有「测试闹钟」在用。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。

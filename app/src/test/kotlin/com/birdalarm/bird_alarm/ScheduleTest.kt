@@ -15,6 +15,33 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `同一时刻新建的闹钟不继承已删除闹钟的跳过记录`() {
+        val now = LocalDateTime.of(2026, 9, 28, 6, 55)
+        val at = now.plusMinutes(5)
+        val original = alarm(RepeatRule.Weekdays, id = "original")
+        val other = original.copy(id = "other")
+        val added = original.copy(id = "added")
+        val planned = upcomingGroups(listOf(original, other), now, count = 1).single()
+        assertEquals(listOf(original, other), planned.second)
+        val skipped = decodeTriggerIds(encodeTriggerIds(mapOf(at.epochMillis() to planned.second.map { it.id }.toSet())))
+        assertEquals(at.plusDays(1), upcomingOccurrences(listOf(original, other), now, skipped, 1).single().first)
+        assertEquals(at to added, upcomingOccurrences(listOf(added), now, skipped, 1).single())
+        assertEquals(at to added, nextEnabledOccurrence(listOf(original, added), now, skipped))
+        assertEquals(at to added, upcomingOccurrences(listOf(other, added), now, skipped, 1).single())
+        val again = skipGroup(skipped, at.epochMillis(), setOf("added"))
+        assertEquals(setOf("original", "other", "added"), again[at.epochMillis()])
+        assertEquals(at.plusDays(1), nextEnabledOccurrence(listOf(other, added), now, again)?.first)
+    }
+
+    @Test
+    fun `跳时合并多个跳过来源并保留旧版整次跳过`() {
+        val group = mapOf(2L to setOf("b"), 1L to setOf("a"))
+        assertEquals(setOf("b"), remapQueuedIds(listOf(2L), group) { 3L }[3L])
+        assertEquals(listOf("a", "b"), remapTriggerIds(group) { 3L }[3L]?.toList())
+        assertEquals(emptySet<String>(), remapTriggerIds(group + (4L to emptySet())) { 3L }[3L])
+    }
+
+    @Test
     fun `播放准备期间到点的正式闹钟仍须送达`() {
         val queue = listOf(999L, 1000L, 1001L)
         assertEquals(listOf(1000L, 1001L), remainingTriggers(queue, 999L))
@@ -73,7 +100,7 @@ class ScheduleTest {
         assertEquals(listOf(day.atTime(3, 10), day.atTime(3, 30), day.plusDays(1).atTime(2, 30)), queue.map { it.first })
         assertEquals("2:30", queue[1].second.id)
         assertEquals(day.plusDays(1).atTime(2, 30),
-            upcomingOccurrences(alarms, day.atTime(3, 20), setOf(day.atTime(3, 30)), 1, berlin).single().first)
+            upcomingOccurrences(alarms, day.atTime(3, 20), mapOf(day.atTime(3, 30).epochMillis(berlin) to emptySet()), 1, berlin).single().first)
     }
 
     @Test
@@ -191,9 +218,9 @@ class ScheduleTest {
         val off = alarm(RepeatRule.Weekdays, LocalTime.of(6, 10), enabled = false, id = "off")
         val upcoming = upcomingOccurrences(listOf(a, b, off), now, count = 3)
         assertEquals(listOf(LocalDateTime.of(2026, 9, 28, 6, 30), LocalDateTime.of(2026, 9, 28, 7, 0), LocalDateTime.of(2026, 9, 29, 7, 0)), upcoming.map { it.first })
-        val skipped = upcomingOccurrences(listOf(a, b), now, skip = setOf(LocalDateTime.of(2026, 9, 28, 6, 30)), count = 1)
+        val skipped = upcomingOccurrences(listOf(a, b), now, skip = mapOf(LocalDateTime.of(2026, 9, 28, 6, 30).epochMillis() to emptySet()), count = 1)
         assertEquals(LocalDateTime.of(2026, 9, 28, 7, 0), skipped.single().first)
-        val both = upcoming.take(2).map { it.first }.toSet()
+        val both = upcoming.take(2).associate { it.first.epochMillis() to emptySet<String>() }
         assertEquals(upcoming.last(), upcomingOccurrences(listOf(a, b), now, both, count = 1).single())
     }
 

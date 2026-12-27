@@ -31,7 +31,10 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             ACTION_CANCEL_UPCOMING -> {
                 if (snooze) cancelSnooze(context) else {
-                    cancelUpcoming(context, at)
+                    val ids = AlarmControl.groupAt(context, at)
+                    val requested = intent.data?.getQueryParameters("alarm").orEmpty().toSet()
+                    if (requested != ids) return
+                    cancelUpcoming(context, at, ids)
                     if (readUpcomingTriggers(context).size <= 3) refreshQueue(context)
                 }
                 return
@@ -145,12 +148,15 @@ class AlarmReceiver : BroadcastReceiver() {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            // 同一时刻可能重新安排了另一组闹钟，旧通知只能操作显示时的来源。
+            val cancelUri = android.net.Uri.parse("birdalarm://cancel/$snooze/$triggerAt").buildUpon()
+            if (!snooze) AlarmControl.groupAt(context, triggerAt).sorted().forEach { cancelUri.appendQueryParameter("alarm", it) }
             val cancelIntent = PendingIntent.getBroadcast(
                 context,
                 CANCEL_REQUEST_CODE,
                 Intent(context, AlarmReceiver::class.java)
                     .setAction(ACTION_CANCEL_UPCOMING)
-                    .setData(android.net.Uri.parse("birdalarm://cancel/$snooze/$triggerAt"))
+                    .setData(cancelUri.build())
                     .putExtra(EXTRA_SNOOZE, snooze)
                     .putExtra(EXTRA_TRIGGER_AT, triggerAt),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -178,7 +184,7 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         // 只跳过通知对应的正式闹钟，保留正在响铃和等待贪睡的时刻。
-        private fun cancelUpcoming(context: Context, skipTriggerAt: Long) {
+        private fun cancelUpcoming(context: Context, skipTriggerAt: Long, ids: Set<String>) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             listOf(1001, 1004).forEach { alarmManager.cancel(alarmBroadcastPendingIntent(context, it)) }
             alarmManager.cancel(preAlarmPendingIntent(context, 0L))
@@ -186,7 +192,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(COUNTDOWN_NOTIFICATION_ID)
             notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
-            AlarmControl.skip(context, skipTriggerAt)
+            AlarmControl.skip(context, skipTriggerAt, ids)
             armNextUpcoming(context, skipTriggerAt)
             if (context.getSystemService(android.os.UserManager::class.java).isUserUnlocked && Store.needsLightSync(context)) {
                 Store.invalidateLight()
