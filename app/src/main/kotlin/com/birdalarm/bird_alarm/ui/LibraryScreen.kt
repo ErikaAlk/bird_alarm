@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -301,12 +302,17 @@ private fun DailyBirdCard(bird: BirdName) {
 /** xeno-canto 高级查询：按 xeno-canto 的查询语法搜录音，试听、加进音库或下载到本机。 */
 @Composable
 fun XenoScreen(onBack: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf(Store.xenoQuery) }
+    LaunchedEffect(Unit) { Store.editQuery(query) }
     val library = remember(Store.library) { Store.library.associateBy { it.id } }
     BirdPage("xeno-canto", onBack = onBack) {
         item(key = "query") {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
                 CoTextField(
-                    Store.xenoQuery, Store::editQuery, label = "查询条件",
+                    query, {
+                        query = it
+                        Store.editQuery(it)
+                    }, label = "查询条件",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { Store.searchXeno() }),
                 )
@@ -317,7 +323,7 @@ fun XenoScreen(onBack: () -> Unit) {
             CoButton(
                 if (Store.searching) "正在搜索…" else "搜索", { Store.searchXeno() },
                 Modifier.fillMaxWidth().padding(horizontal = L.cardMarginH, vertical = L.groupTop),
-                enabled = !Store.searching && Store.xenoQuery.isNotBlank(),
+                enabled = !Store.searching && query.isNotBlank(),
             )
         }
         val results = Store.xenoResults
