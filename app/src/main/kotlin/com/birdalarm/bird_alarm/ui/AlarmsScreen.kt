@@ -84,6 +84,7 @@ import com.birdalarm.bird_alarm.repeatText
 import com.birdalarm.bird_alarm.weekdayShort
 import com.birdalarm.bird_alarm.weekdaysText
 import java.time.LocalTime
+import java.util.UUID
 import kotlinx.coroutines.launch
 
 private val L = CoTokens.List
@@ -149,7 +150,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
                 Spacer(Modifier.height(AlarmCardGap))
             }
         }
-        items(alarms, key = { it.id }) { alarm ->
+        items(alarms, key = { "alarm:${it.id}" }) { alarm ->
             AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit) { enabled ->
                 scope.launch {
                     if (!Store.setEnabled(alarm.id, enabled)) Store.toast(Store.ALARM_WRITE_ERROR)
@@ -239,7 +240,7 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
         }
         suspend fun save() = onSaved(
             BirdAlarm(
-                id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
+                id = existing?.id ?: UUID.randomUUID().toString(),
                 time = time(),
                 repeatDays = days.toSet(),
                 rule = rule,
