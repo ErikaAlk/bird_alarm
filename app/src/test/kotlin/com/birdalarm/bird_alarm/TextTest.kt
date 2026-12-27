@@ -38,6 +38,10 @@ class TextTest {
             BirdName(item.optString("sci"), item.optString("display"), item.optString("cn"), item.optString("en"))
         }
         assertEquals(emptyList<BirdName>(), filterNames("  ", catalog))
+        val shown = searchRecordings("雕", BirdAlarmAssets.starters).first.map { it.sciName }.toSet()
+        val others = catalog.filter { it.matches("雕") && it.sci !in shown }.take(30)
+        assertEquals(30, others.size)
+        assertEquals(others, filterNames("雕", catalog, shown))
         for (query in listOf("鹪鹩", "莺雀", "麻雀")) {
             val result = filterNames(" $query ", catalog)
             val target = catalog.first { it.cn == query }

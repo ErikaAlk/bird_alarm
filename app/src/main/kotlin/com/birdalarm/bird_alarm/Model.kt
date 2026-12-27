@@ -180,13 +180,14 @@ internal fun searchRecordings(query: String, library: List<BirdSound>): Pair<Lis
     } to other
 }
 
-internal fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
+internal fun filterNames(query: String, catalog: List<BirdName>, shownSpecies: Set<String> = emptySet()): List<BirdName> {
     val term = query.trim()
     if (term.isEmpty()) return emptyList()
     val limit = 30
     val exact = mutableListOf<BirdName>()
     val partial = mutableListOf<BirdName>()
     for (bird in catalog) {
+        if (bird.sci in shownSpecies) continue
         if (bird.matchesExactly(term)) {
             exact += bird
             if (exact.size == limit) return exact

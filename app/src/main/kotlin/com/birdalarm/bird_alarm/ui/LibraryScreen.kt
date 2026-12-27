@@ -87,18 +87,22 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
     val term = query.trim()
-    val search by produceState<Pair<String, List<BirdName>>?>(null, term, names) {
-        value = if (term.isEmpty() || names.isEmpty()) null
-        else term to withContext(Dispatchers.Default) { filterNames(term, names) }
-    }
-    val matches = search?.takeIf { it.first == term }?.second
     val today = rememberMinuteClock().value.toLocalDate()
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
     val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
     val (recordings, other) = remember(term, library) { searchRecordings(term, library) }
-    val foundIds = remember(recordings) { recordings.mapTo(hashSetOf()) { it.id } }
-    val results = matches.orEmpty().filterNot { Store.soundFor(it)?.id in foundIds }
+    val shownSpecies = remember(recordings) {
+        recordings.mapNotNullTo(hashSetOf()) { sound -> sound.sciName.takeIf { it.isNotBlank() && sound.playable } }
+    }
+    val matches by key(term, names, shownSpecies) {
+        produceState<List<BirdName>?>(null) {
+            if (term.isNotEmpty() && names.isNotEmpty()) {
+                value = withContext(Dispatchers.Default) { filterNames(term, names, shownSpecies) }
+            }
+        }
+    }
+    val results = matches.orEmpty()
     var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingAudio by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
