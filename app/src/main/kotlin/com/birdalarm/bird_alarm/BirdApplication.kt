@@ -67,6 +67,7 @@ class BirdApplication : Application() {
         // 普通冷启动不显示无声响铃页。仅在系统重建响铃服务时取回上次播放的鸟鸣。
         if (!installed || !CloudBackup.current().isRecoveryProcess) {
             NativeAlarmPlayer.onProcessStart(this)
+            if (installed) DownloadNotifier.clearInterrupted(this)
         }
         if (getSystemService(UserManager::class.java).isUserUnlocked) initializeBackup()
     }

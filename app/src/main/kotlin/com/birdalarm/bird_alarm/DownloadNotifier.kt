@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 
 // 鸟鸣下载进度通知：下载期间是「常驻 + 进度条」的通知，并在 Android 16 上请求提级为
 // Live Update（状态栏胶囊 / 锁屏常驻），下完自动收起。通知 id 与闹钟那几条（1001 响铃、
@@ -16,9 +18,19 @@ class DownloadNotifier(private val context: Context) {
         const val CHANNEL_ID = "bird_alarm_download"
         private const val NOTIFICATION_ID = 1013
         private const val CONTENT_REQUEST_CODE = 1014
+        private const val PROGRESS_TIMEOUT_MS = 60_000L
+
+        fun clearInterrupted(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.activeNotifications.any { it.id == NOTIFICATION_ID && it.isOngoing && it.notification.channelId == CHANNEL_ID }) {
+                manager.cancel(NOTIFICATION_ID)
+            }
+        }
     }
 
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
+    private var current: Notification? = null
+    private var updatedAt = 0L
     private val openApp = PendingIntent.getActivity(
         context,
         CONTENT_REQUEST_CODE,
@@ -46,6 +58,7 @@ class DownloadNotifier(private val context: Context) {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setCategory(Notification.CATEGORY_PROGRESS)
+            .setTimeoutAfter(PROGRESS_TIMEOUT_MS)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
@@ -63,11 +76,31 @@ class DownloadNotifier(private val context: Context) {
             // 状态栏胶囊上显示的极短文本（Live Update 的「一眼信息」），这里放百分比。
             builder.setShortCriticalText("${progress.coerceIn(0, 100)}%")
         }
-        notificationManager.notify(NOTIFICATION_ID, builder.build())
+        postProgress(builder.build())
+    }
+
+    @Synchronized
+    private fun postProgress(notification: Notification) {
+        notificationManager.notify(NOTIFICATION_ID, notification)
+        current = notification
+        updatedAt = SystemClock.elapsedRealtime()
+    }
+
+    // 接收未知长度的音频或长时间转码时，进度值可能一直不变。
+    suspend fun keepVisible() {
+        while (true) {
+            delay(PROGRESS_TIMEOUT_MS / 3)
+            synchronized(this) {
+                val notification = current ?: return
+                if (SystemClock.elapsedRealtime() - updatedAt >= PROGRESS_TIMEOUT_MS / 3) postProgress(notification)
+            }
+        }
     }
 
     // 下载结束：换成一条普通（可滑掉、几秒后自动消失）的完成/失败提示，不再常驻。
+    @Synchronized
     fun finish(title: String, text: String) {
+        current = null
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)

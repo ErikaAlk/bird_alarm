@@ -979,6 +979,7 @@ object Store {
         val title = "正在下载“${sound.cnName}”"
         val notifier = DownloadNotifier(app)
         notifier.update(title, "正在接收鸟鸣音频", -1)
+        val refresh = scope.launch { notifier.keepVisible() }
         var localFailure: String? = "无法创建临时文件，请检查设备存储空间"
         try {
             var lastPercent = -1
@@ -1014,6 +1015,8 @@ object Store {
             val reason = e.audioMessage(localFailure)
             notifier.finish("鸟鸣下载失败", "${sound.cnName}：$reason")
             toast("下载失败：$reason")
+        } finally {
+            refresh.cancel()
         }
     }
 
