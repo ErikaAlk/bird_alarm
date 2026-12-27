@@ -51,6 +51,33 @@ class BirdPhotosTest {
         "extmetadata":{"Artist":{"value":"<a href=\"/wiki/User:Someone\">Rejoice Gassah</a>"},"LicenseShortName":{"value":"CC BY 4.0"}}}]}}}}"""
 
     @Test
+    fun `署名字段写成 null 字符串时不能作为作者显示`() {
+        val old = JSONObject().put("url", "a").put("attribution", "Wikimedia Commons · null · CC BY 4.0")
+        assertEquals(null, BirdPhotos.readCache(old.toString(), 1L))
+        assertEquals(PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("Rejoice Gassah", "null")).status)
+        assertEquals(PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("Rejoice Gassah", "  ")).status)
+    }
+
+    @Test
+    fun `缓存须保留署名且沿用当前认可的 Commons 许可`() {
+        fun cache(credit: String) = JSONObject().put("url", "a").put("attribution", credit).toString()
+        assertEquals(null, BirdPhotos.readCache(cache(""), 1L))
+        assertEquals(null, BirdPhotos.readCache(cache("Wikimedia Commons · A · GFDL"), 1L))
+        val valid = cache("Wikimedia Commons · A · B · CC BY-SA 4.0")
+        assertEquals(PhotoStatus.Found, BirdPhotos.readCache(valid, 1L)?.status)
+    }
+
+    @Test
+    fun `Commons 只采用许可明确的照片`() {
+        for (license in listOf("All rights reserved", "GFDL", "CC BY invalid", "CC BY-SA 4.0 other")) {
+            assertEquals(license, PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("CC BY 4.0", license)).status)
+        }
+        for (license in listOf("CC BY-SA 4.0", "CC BY 2.5", "CC0")) {
+            assertEquals(license, PhotoStatus.Found, BirdPhotos.parseCommons(commons.replace("CC BY 4.0", license)).status)
+        }
+    }
+
+    @Test
     fun `iNaturalist 有 CC 图时用它，并带上作者与许可证署名`() {
         val result = BirdPhotos.lookup("Cuculus micropterus", MemoryStore(), { inat("cc-by-nc", "Ujjal Kishor De") })
         assertEquals(PhotoStatus.Found, result.status)

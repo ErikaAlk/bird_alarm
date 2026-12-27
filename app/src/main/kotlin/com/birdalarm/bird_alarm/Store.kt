@@ -72,6 +72,7 @@ object Store {
     private const val KEY_LIBRARY = "bird_alarm_library"
     private const val KEY_THEME = "bird_alarm_theme_mode"
     private const val KEY_FADE = "bird_alarm_fade_in_seconds"
+    private const val KEY_LAST_FADE = "bird_alarm_last_fade_in_seconds"
     private const val KEY_API = "bird_alarm_xeno_api_key"
     private const val KEY_LIGHT = "bird_alarm_light_sync"
     private const val KEY_WEBHOOK = "bird_alarm_light_webhook"
@@ -127,7 +128,6 @@ object Store {
         private set
 
     private var initialized = false
-    private var lastFadeIn = 30
     private var lastLightPush: Pair<String, String>? = null
     private var lightRevision = 0L
     /** 上次用蓝牙写成功的：绑定 ID 和写进去的设置。 */
@@ -137,6 +137,7 @@ object Store {
         get() = prefs.getString(KEY_LIGHT_TOLD, null).orEmpty().split(",").mapNotNull { it.toLongOrNull() }
         set(value) = prefs.edit().putString(KEY_LIGHT_TOLD, value.joinToString(",")).apply()
     private var preview: MediaPlayer? = null
+    private var previewFromSearch = false
 
     fun needsLightSync(context: Context): Boolean {
         val saved = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
@@ -158,7 +159,6 @@ object Store {
         kv = PrefsStore(prefs)
         migrateFromFlutter()
         settings = readSettings()
-        if (settings.fadeInSeconds > 0) lastFadeIn = settings.fadeInSeconds
         val storedAlarms = prefs.getString(KEY_ALARMS, null)
         alarms = storedAlarms?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
             ?: initialAlarms(save = storedAlarms == null)
@@ -616,14 +616,19 @@ object Store {
     }
 
     fun setFadeIn(seconds: Int) {
-        if (seconds > 0) lastFadeIn = seconds
+        val previous = settings.fadeInSeconds
+        val editor = prefs.edit().putLong(KEY_FADE, seconds.toLong())
+        if (seconds == 0 && previous > 0) editor.putInt(KEY_LAST_FADE, previous)
+        editor.apply()
         settings = settings.copy(fadeInSeconds = seconds)
-        prefs.edit().putLong(KEY_FADE, seconds.toLong()).apply()
         AlarmControl.saveFadeIn(app, seconds)
     }
 
     /** 重新打开渐响时还是上次选的时长。 */
-    fun setFadeInEnabled(enabled: Boolean) = setFadeIn(if (enabled) lastFadeIn else 0)
+    fun setFadeInEnabled(enabled: Boolean) {
+        if (enabled == (settings.fadeInSeconds > 0)) return
+        setFadeIn(if (enabled) prefs.getInt(KEY_LAST_FADE, 30) else 0)
+    }
 
     fun setApiKey(key: String) {
         settings = settings.copy(xenoApiKey = key.trim())
@@ -838,9 +843,9 @@ object Store {
         fun progress(value: Float?) {
             downloads = downloads + ids.associateWith { value }
         }
-        progress(0f)
         val title = "正在下载“${sound.cnName}”"
-        DownloadNotifier.update(app, title, "0%", 0)
+        val notifier = DownloadNotifier(app)
+        notifier.update(title, "正在接收鸟鸣音频", -1)
         try {
             val raw = File(app.cacheDir, safeFileName(sound.id) + ".mp3")
             var lastPercent = -1
@@ -850,27 +855,27 @@ object Store {
                     if (total <= 0) return@download
                     val percent = (done * 100 / total).toInt()
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (percent - lastPercent >= 2 || now - lastAt >= 400) {
+                    if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
                         lastPercent = percent
                         lastAt = now
                         scope.launch { progress(percent / 100f) }
-                        DownloadNotifier.update(app, title, "$percent%", percent)
+                        notifier.update(title, "$percent%", percent)
                     }
                 }
             }
             // 转码没有可读进度：进度环转圈，通知也如实写在做什么
             progress(null)
-            DownloadNotifier.update(app, title, "正在转码为闹钟音频…", -1)
+            notifier.update(title, "正在转码为闹钟音频…", -1)
             val path = withContext(Dispatchers.IO) { prepareRecording(raw, sound.id) }
             val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
             if (previewing == sound.id) stopPreview()
             library = library.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
             persistLibrary()
-            DownloadNotifier.finish(app, "鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
+            notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
             toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
-            DownloadNotifier.finish(app, "鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
+            notifier.finish("鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
             toast("下载失败：${e.xenoMessage()}")
         }
     }
@@ -904,7 +909,7 @@ object Store {
 
     // ─────────────────────────── 试听 ───────────────────────────
 
-    fun togglePreview(sound: BirdSound) {
+    fun togglePreview(sound: BirdSound, fromSearch: Boolean = false) {
         if (ringingAsset != null) return
         if (previewing == sound.id) {
             stopPreview()
@@ -933,6 +938,7 @@ object Store {
                 true
             }
             preview = player
+            previewFromSearch = fromSearch
             previewing = sound.id
             player.prepareAsync()
         } catch (_: Exception) {
@@ -941,9 +947,14 @@ object Store {
         }
     }
 
+    fun stopSearchPreview() {
+        if (previewFromSearch) stopPreview()
+    }
+
     fun stopPreview() {
         preview?.release()
         preview = null
+        previewFromSearch = false
         previewing = null
     }
 
