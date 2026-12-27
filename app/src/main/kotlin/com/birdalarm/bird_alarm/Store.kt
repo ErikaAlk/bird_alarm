@@ -80,14 +80,14 @@ object Store {
     private const val KEY_FADE = "bird_alarm_fade_in_seconds"
     private const val KEY_LAST_FADE = "bird_alarm_last_fade_in_seconds"
     private const val KEY_API = "bird_alarm_xeno_api_key"
-    private const val KEY_LIGHT = "bird_alarm_light_sync"
-    private const val KEY_WEBHOOK = "bird_alarm_light_webhook"
+    internal const val KEY_LIGHT = "bird_alarm_light_sync"
+    internal const val KEY_WEBHOOK = "bird_alarm_light_webhook"
     const val KEY_UNLINK = "bird_alarm_light_pending_endpoints"
     const val KEY_UNLINK_RETRY = "bird_alarm_light_unlink_retry_until"
     const val KEY_DIRECT = "bird_alarm_direct_plan"
-    private const val KEY_BIND_ID = "bird_alarm_light_bind_id"
+    internal const val KEY_BIND_ID = "bird_alarm_light_bind_id"
     private val LIGHT_RECHECK = Duration.ofHours(1)
-    private const val KEY_LIGHT_TOLD = "bird_alarm_light_told"
+    internal const val KEY_LIGHT_TOLD = "bird_alarm_light_told"
     private val LIGHT_RETRY = Duration.ofMinutes(30)
 
     private lateinit var app: Context
@@ -301,8 +301,10 @@ object Store {
 
     private fun persistAlarms(previous: BirdAlarm?) {
         lightRevision++
-        val source = nativePrefs(app).getString(AlarmControl.ACTIVE_ID, null)
-        if (source != null && AlarmControl.snoozePending(app) && alarms.none { it.id == source && it.enabled }) {
+        val engine = nativePrefs(app)
+        val source = engine.getString(AlarmControl.ACTIVE_ID, null)
+        // 贪睡到点后广播可能仍在排队，直到接收到广播或取消时才清除记录。
+        if (source != null && engine.contains(AlarmSoundService.SNOOZE_UNTIL) && alarms.none { it.id == source && it.enabled }) {
             cancelSnooze(app)
         }
         prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(alarms)).apply()
@@ -345,7 +347,7 @@ object Store {
     /** 只等闹钟排好，光闹钟在后面推。 */
     suspend fun syncAfterRestore() {
         syncNow()
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     suspend fun refreshRegularQueue(clockChanged: Boolean) {
@@ -722,6 +724,12 @@ object Store {
         lastDirect = null
     }
 
+    // 先在系统登记复查。首次联网或蓝牙连接期间进程退出，仍能继续同步。
+    private fun syncLightSettings() {
+        if (needsLightSync(app)) LightSync.schedule(app, nextLightCheck(app))
+        scope.launch { pushLight() }
+    }
+
     fun setLightSync(enabled: Boolean) {
         invalidateLight()
         settings = settings.copy(lightSync = enabled)
@@ -729,7 +737,7 @@ object Store {
         val pending = if (!enabled && lightEndpoint(url) != null) pendingUnlinks + url else pendingUnlinks - url
         prefs.edit().putBoolean(KEY_LIGHT, enabled).saveUnlinks(pending)
         if (!enabled) lightStatus = LightStatus("")
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     fun setWebhook(url: String) {
@@ -740,9 +748,9 @@ object Store {
         settings = settings.copy(lightWebhook = endpoint)
         lightStatus = LightStatus(if (endpoint.isEmpty()) "未填写 webhook 地址" else "")
         invalidateLight()
-        prefs.edit().putString(KEY_WEBHOOK, endpoint)
+        prefs.edit().putString(KEY_WEBHOOK, endpoint).remove(KEY_LIGHT_TOLD)
             .saveUnlinks(if (settings.lightSync) pending - endpoint else pending)
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     // HA 只下发未来 24 小时的日出。手机直连写入的星期计划会持续重复，需独立核对。
@@ -755,10 +763,12 @@ object Store {
 
     /** [bindId] 已经过 [LightProtocol.normalizeBindId]，空 = 清掉。 */
     fun setLightBindId(bindId: String) {
+        if (settings.lightBindId == bindId) return
         invalidateLight()
         settings = settings.copy(lightBindId = bindId)
-        prefs.edit().putString(KEY_BIND_ID, bindId).apply()
-        scope.launch { pushLight() }
+        lightStatus = LightStatus("")
+        prefs.edit().putString(KEY_BIND_ID, bindId).remove(KEY_LIGHT_TOLD).apply()
+        syncLightSettings()
     }
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────

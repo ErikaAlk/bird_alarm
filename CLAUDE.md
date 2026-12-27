@@ -36,7 +36,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `BootReceiver.kt`：收 `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，按 `upcoming_triggers` 补排最近一次（`armNextUpcoming`），
     `restoreSnooze` 用广播请求码 1005 恢复贪睡。正式闹钟和贪睡分别使用查看入口 1001、1018。只有系统下一次闹钟的时刻及入口均匹配且尚未到点时才复用。正式闹钟还要排除同刻的旧版贪睡。仅贪睡到点时保留后面的正式广播和倒计时。
     首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
-    `upcoming_local_times` 和 `skipped_local_times` 分别保留排程和跳过记录的本地设定时间。换时区时只换算仍在队列或有效跳过记录中的来源，夏令时顺延后同刻触发的来源可以重新分开。贪睡使用绝对时刻。
+    `upcoming_local_times` 和 `skipped_local_times` 分别保留排程和跳过记录的本地设定时间。换时区时只换算仍在队列中的来源，夏令时顺延后同刻触发的来源可以重新分开。排程只读当前时区未来的跳过记录，保存时清理在所有时区均已过期的记录。贪睡使用绝对时刻。
     **重启后不解锁也能排、能响**（v2.0.3）：`BootReceiver` / `AlarmReceiver` / `AlarmSoundService` 标了 `directBootAware`，引擎 prefs 在设备加密存储（见下）。
     这三个组件和它们调到的代码**只能碰设备加密存储和 APK 里的东西**：`bird_alarm_app`、`filesDir`、`cacheDir` 解锁前都读不到（凭据加密存储），
     下载的鸟鸣也在那里，所以 `ringablePool()` 会跳过读不到的文件、只从内置的里抽。
@@ -54,13 +54,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     正式响铃由接收器确定鸟鸣、传递当轮 URI 并调用 `prepareAlarmWake`。服务先发布前台通知，再申请音频焦点并播放。申请和归还焦点都使用 applicationContext 的 AudioManager。
     进程中断后，`BirdApplication.onCreate` 将旧的 `ringing_asset` 暂存在内存并清除界面标记。系统以空 Intent 重建服务或重新投递当轮 URI 时仅取回一次原鸟鸣，保留原触发时刻。已登记贪睡、主动关闭和新的响铃都不能恢复旧播放。
     媒体服务中断时，`NativeAlarmPlayer` 按播放器实例和当前触发时刻校验，释放失效播放器和音频焦点，延续渐响进度重建一次播放器。关闭、贪睡和新一轮播放取消待执行的恢复。
-    测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。
+    测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。测试倒计时持有最多 11 秒的局部唤醒锁，取消、开始响铃或服务销毁时释放。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
   - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
     下载进度通知由系统在最后一次更新一分钟后清除。接收和转码期间由当前任务定期续期，普通进程冷启动只清理本应用下载渠道遗留的常驻进度通知。
     应用进程共用一个 `AudioWorkspace`，仅在首次音频任务开始前清理 `cacheDir/audio-work` 内遗留的普通文件。正式音库和其他缓存独立保存。
     回到前台时，`Store.refreshRecordings` 在后台按响铃抽取条件检查本地文件。`BirdSound.localMissing` 仅保存在内存中。搜索结果允许重新下载失效的录音，新文件通过校验后再替换音库记录。
+    `RecordingBackup.kt` 通过备份 SDK 的 `exportSecrets` 和 `importSecrets` 在加密清单中保存备份前已缺失录音的 ID 与相对路径。恢复时两者都匹配才允许文件缺失。
   - 引擎状态都在 prefs `bird_alarm_native`，**一律经 `nativePrefs(context)` 取**（`AlarmShared.kt`），别再直接 `getSharedPreferences(PREFS_NAME)`：
     它在设备加密存储（`/data/user_de/0/<包名>/shared_prefs/`），2.0.2 及以前在凭据加密存储，解锁后第一次用到时 `moveSharedPreferencesFrom` 整份搬过来，
     搬完记 `moved_to_device_storage`，只搬一次（覆盖安装时 `MY_PACKAGE_REPLACED` 就会触发）。键：`ringing_asset`、`launch_alarm`、`upcoming_triggers`、`sound_pool`、`sound_names`、`skip_trigger_at`、`snooze_until`、`fade_in_seconds`。
@@ -119,6 +120,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 课表只在内存（`CadenceSchedule`），每次 `sync` 前和回到前台时读今天起 14 天（Cadence 一次最多 8 天，分两段）。接口约定在 Cadence 仓库的 `docs/对外接口.md`，
   manifest 里的 `<queries><provider>` 和 `READ_SCHEDULE` 权限缺一不可。保存启用的「课表」闹钟时，若 Cadence 可用且尚未授权则申请读取权限。权限自检仅在课表闹钟启用时显示该项。
 - **光闹钟联动推的是一串时刻**：`Store.pushLight()` 把接下来 8 次响铃各减提前量 POST 给 HA webhook（`{"linked":true,"times":[秒]}`），HA 自己挑最近一次写进灯。
+  修改联动配置和恢复备份时通过 `syncLightSettings()` 先登记系统复查，再异步推送。首次请求中断时也要保留下一次复查。
+  `LocalLightHistory` 将本机联动记录保存在首次解锁后可用的 `noBackupFilesDir`。云端恢复时保留本机写入的蓝牙计划与待取消地址，只在联动身份匹配时沿用亮灯时刻。完成或取消恢复后再监听本机配置变化。
   这样手机几天不开 App 灯也照样亮。别改成只推「下一次」。内容没变不重复推（后台复查除外）。
   时刻表用 `lightTimes()` 算，**包含正在亮的那一次**（开始亮后 40 分钟内）：少了它，响铃后一推送 HA 就会把灯改成下一次、打断日出。
   正在亮的从 `bird_alarm_light_told`（上次告诉灯的时刻）里找，闹钟被跳过或删掉后也认得出来。

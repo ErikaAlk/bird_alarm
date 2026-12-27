@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.random.Random
 
 /** 键值存储：生产用 SharedPreferences，单测用内存表。 */
@@ -315,6 +316,10 @@ internal fun <T> skipGroup(previous: Map<T, Set<String>>, at: T, ids: Set<String
 
 // 合并后的实际时刻无法反推跳时前的设定时间，另存本地日期和时间。
 internal typealias LocalGroups = Map<LocalDateTime, Set<String>>
+
+// 向东切换时本地时间可能已过，切回后仍应跳过。仅在所有合法时区都已过期时丢弃。
+internal fun LocalGroups.retainSkips(now: Long): LocalGroups =
+    filterKeys { it.epochMillis(ZoneOffset.MIN) > now }
 
 internal fun localGroups(groups: Map<Long, Set<String>>, alarms: List<BirdAlarm>, zone: ZoneId): LocalGroups {
     val byId = alarms.associateBy { it.id }
