@@ -62,6 +62,7 @@ fun BirdAlarmApp() {
     val context = LocalContext.current
     val push: (Route) -> Unit = { stack = stack + it }
     val pop: () -> Unit = {
+        if (stack.lastOrNull() == Route.Xeno) Store.cancelSearch()
         stack.lastOrNull()?.let { holder.removeState(it.name) }
         stack = stack.dropLast(1)
     }
