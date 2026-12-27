@@ -98,8 +98,8 @@ private const val DOUBLE_TAP_MS = 320L
 
 @Composable
 fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
-    // 按响铃时间排；时间相同按 id（创建先后）
-    val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
+    // 同一时间保留存储顺序，与排程选择响铃标签时的顺序一致。
+    val alarms = remember(Store.alarms) { Store.alarms.sortedBy { it.time } }
     val switchLabels = remember(alarms) {
         buildMap {
             alarms.groupBy { alarm ->
