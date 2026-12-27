@@ -6,6 +6,21 @@ import org.junit.Test
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
     @Test
+    fun `备份前录音路径变成目录时可以在空目录恢复缺失条目`() {
+        val root = java.io.File("build/recording-directory-test").apply { mkdirs() }
+        val source = java.io.File(root, "source/files/bird_sounds/bird.m4a").apply { mkdirs() }
+        assertEquals(true, source.isDirectory)
+        val destination = java.io.File(root, "restored").apply { mkdirs() }
+        val sounds = listOf(BirdSound("local-bird", "鸟鸣", "", "", "用户上传", localPath = "/data/user/0/app/files/bird_sounds/bird.m4a"))
+        val info = recordingBackupInfo(sounds, java.io.File(root, "source"))
+        val restored = restoreRecordings(sounds, destination, info).single()
+        assertEquals(true, restored.checkLocalFile().localMissing)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            restoreRecordings(sounds, destination, org.json.JSONObject())
+        }
+    }
+
+    @Test
     fun `备份前已经缺失的录音保留条目且仍检查其他录音的完整性`() {
         val root = java.io.File("build/recording-backup-test").apply { mkdirs() }
         val source = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")

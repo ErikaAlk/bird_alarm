@@ -17,7 +17,7 @@ internal fun recordingBackupInfo(sounds: List<BirdSound>, dataDir: File): JSONOb
     val missing = JSONObject()
     for (sound in sounds) {
         val relative = recordingPath(sound.localPath ?: continue)
-        if (!File(dataDir, relative).exists()) missing.put(sound.id, relative)
+        if (!File(dataDir, relative).isFile) missing.put(sound.id, relative)
     }
     return JSONObject().put(MISSING_RECORDINGS, missing)
 }

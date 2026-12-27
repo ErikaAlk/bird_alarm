@@ -127,7 +127,8 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     BirdPage(
         "鸟鸣",
         bottomExtra = bottomExtra,
-        actions = listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),
+        actions = if (Store.libraryReadOnly) emptyList() else
+            listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),
     ) {
         // 搜索框放在最上面，输入后才显示名录。
         item(key = "search") {
@@ -137,6 +138,9 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
                     query = it
                 }, label = "搜索鸟种或录音", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
             }
+        }
+        if (Store.libraryReadOnly) {
+            item(key = "libraryError") { Footer("音库记录无法读取，已保留原数据。请在“设置”的“云端备份”中恢复完整备份。") }
         }
         if (query.isNotBlank()) {
             if (recordings.isNotEmpty()) {
@@ -164,7 +168,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
             item(key = "libraryTitle") { CoCategoryTitle(if (recordings.isEmpty()) "音库" else "其他录音") }
             recordingRows(other, searching = false)
         }
-        item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
+        if (!Store.libraryReadOnly) item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
     }
 }
 
@@ -193,7 +197,8 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: (
     val sound = Store.soundFor(bird)
     val key = "species-${bird.sci}"
     val downloading = isDownloading(key)
-    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird, promptForKey) }, enabled = !downloading) {
+    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird, promptForKey) },
+        enabled = !downloading && (sound != null || !Store.libraryReadOnly)) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
             val names = alternateNames(bird.display, bird.en, bird.sci)
@@ -202,7 +207,7 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: (
         when {
             downloading -> DownloadState(key)
             sound != null -> PlayState(Store.previewing == sound.id)
-            else -> Box(Modifier.size(48.dp).semantics { stateDescription = "点按下载鸟鸣" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
+            !Store.libraryReadOnly -> Box(Modifier.size(48.dp).semantics { stateDescription = "点按下载鸟鸣" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
         }
     }
 }
@@ -224,11 +229,11 @@ fun SoundRow(
             if (names.isNotEmpty()) RowText(metaText(names), maxLines = 1)
             RowText(metaText(listOf(if (sound.localMissing) "本地文件不可用" else sound.source)), maxLines = 1)
         }
-        if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
+        if (onAdd != null && !Store.libraryReadOnly) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
             onReplace != null -> IconButton(Glyph.Import, "重新选择音频", onReplace)
-            sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
+            !Store.libraryReadOnly && sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, "下载到本机", { Store.download(sound) })
         }
         if (sound.playable) PlayState(Store.previewing == sound.id)
     }
@@ -316,7 +321,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
                 sound != null && sound.playable ->
                     CoButton(if (Store.previewing == sound.id) "停止" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
                 isDownloading(speciesKey) -> DownloadState(speciesKey)
-                else -> CoButton("下载", { Store.downloadSpecies(bird, promptForKey) }, size = CoButtonSize.Small)
+                !Store.libraryReadOnly -> CoButton("下载", { Store.downloadSpecies(bird, promptForKey) }, size = CoButtonSize.Small)
             }
             Spacer(Modifier.width(L.paddingH))
             // 照片署名：CC 许可证要求标出作者与协议，别省

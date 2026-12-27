@@ -108,6 +108,8 @@ object Store {
         private set
     var library by mutableStateOf(BirdAlarmAssets.starters)
         private set
+    var libraryReadOnly by mutableStateOf(false)
+        private set
     var names by mutableStateOf<List<BirdName>>(emptyList())
         private set
     private var nameIndex: Map<String, BirdName> = emptyMap()
@@ -186,7 +188,11 @@ object Store {
         val storedAlarms = prefs.getString(KEY_ALARMS, null)
         alarms = storedAlarms?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
             ?: initialAlarms(save = storedAlarms == null)
-        library = BirdAlarmAssets.starters + (prefs.getString(KEY_LIBRARY, null)?.let { runCatching { BirdSound.listFromJson(it) }.getOrNull() }.orEmpty())
+        val savedLibrary = prefs.getString(KEY_LIBRARY, null)?.let { raw ->
+            runCatching { BirdSound.listFromJson(raw) }
+        }
+        libraryReadOnly = savedLibrary?.isFailure == true
+        savedLibrary?.onSuccess { library = BirdAlarmAssets.starters + it }
         ringingAsset = AlarmControl.ringingAsset(app)
         if (syncOnStart && ringingAsset == null) {
             val now = System.currentTimeMillis()
@@ -194,7 +200,7 @@ object Store {
             restoreSnooze(app, now)
             restoreRegular(app, now)
         }
-        updateSoundPool()
+        if (!libraryReadOnly) updateSoundPool()
         AlarmControl.saveFadeIn(app, settings.fadeInSeconds)
         scope.launch {
             val today = LocalDate.now()
@@ -802,7 +808,14 @@ object Store {
 
     fun soundFor(bird: BirdName): BirdSound? = bySpecies[bird.sci]
 
+    private fun canEditLibrary(): Boolean {
+        if (!libraryReadOnly) return true
+        toast("音库记录无法读取，请从完整备份恢复")
+        return false
+    }
+
     private fun persistLibrary() {
+        check(!libraryReadOnly)
         prefs.edit().putString(KEY_LIBRARY, BirdSound.listToJson(library.filterNot { it.builtIn })).apply()
         updateSoundPool()
     }
@@ -812,6 +825,7 @@ object Store {
     }
 
     fun addSound(sound: BirdSound) {
+        if (!canEditLibrary()) return
         if (library.any { it.id == sound.id || it.id == "${sound.id}-local" }) return
         library = library + sound
         persistLibrary()
@@ -821,6 +835,7 @@ object Store {
 
     /** 导入本地音频：拷一份进 App 私有目录（选择器给的 content:// 过后可能就读不到了）。 */
     fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
+        if (!canEditLibrary()) return@launch
         if (replacingId != null && replacingId in downloads) return@launch
         if (replacingId != null) downloads = downloads + (replacingId to null)
         var failure = "无法读取所选文件，请重新选择"
@@ -934,6 +949,7 @@ object Store {
 
     /** 按鸟种下载：先在 xeno-canto 找一条质量 C 以上的录音，再下载。进度挂在 species-学名 上，名录和每日一鸟都看得到。 */
     fun downloadSpecies(bird: BirdName, onMissingKey: () -> Unit) {
+        if (!canEditLibrary()) return
         val parts = bird.sci.split(Regex("\\s+"))
         if (parts.size < 2) return
         val aliasId = "species-${bird.sci}"
@@ -954,6 +970,7 @@ object Store {
     }
 
     fun download(sound: BirdSound) {
+        if (!canEditLibrary()) return
         if (sound.id in downloads) return
         scope.launch { downloadNow(sound, null) }
     }

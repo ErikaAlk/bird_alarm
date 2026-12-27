@@ -58,11 +58,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。测试倒计时持有最多 11 秒的局部唤醒锁，取消、开始响铃或服务销毁时释放。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
+    已保存的音库无法解析时进入只读状态，保留原始偏好值与引擎响铃列表，禁止新增录音、替换或下载。
   - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
     下载进度通知由系统在最后一次更新一分钟后清除。接收和转码期间由当前任务定期续期，普通进程冷启动只清理本应用下载渠道遗留的常驻进度通知。
     应用进程共用一个 `AudioWorkspace`，仅在首次音频任务开始前清理 `cacheDir/audio-work` 内遗留的普通文件。正式音库和其他缓存独立保存。
     回到前台时，`Store.refreshRecordings` 在后台按响铃抽取条件检查本地文件。`BirdSound.localMissing` 仅保存在内存中。搜索结果允许重新下载失效的录音，新文件通过校验后再替换音库记录。
-    `RecordingBackup.kt` 通过备份 SDK 的 `exportSecrets` 和 `importSecrets` 在加密清单中保存备份前已缺失录音的 ID 与相对路径。恢复时两者都匹配才允许文件缺失。
+    `RecordingBackup.kt` 通过备份 SDK 的 `exportSecrets` 和 `importSecrets` 在加密清单中保存备份前已缺失录音的 ID 与相对路径。备份和恢复都以普通文件为准，恢复时 ID 和相对路径都匹配才允许文件缺失。
   - 引擎状态都在 prefs `bird_alarm_native`，**一律经 `nativePrefs(context)` 取**（`AlarmShared.kt`），别再直接 `getSharedPreferences(PREFS_NAME)`：
     它在设备加密存储（`/data/user_de/0/<包名>/shared_prefs/`），2.0.2 及以前在凭据加密存储，解锁后第一次用到时 `moveSharedPreferencesFrom` 整份搬过来，
     搬完记 `moved_to_device_storage`，只搬一次（覆盖安装时 `MY_PACKAGE_REPLACED` 就会触发）。键：`ringing_asset`、`launch_alarm`、`upcoming_triggers`、`sound_pool`、`sound_names`、`skip_trigger_at`、`snooze_until`、`fade_in_seconds`。
