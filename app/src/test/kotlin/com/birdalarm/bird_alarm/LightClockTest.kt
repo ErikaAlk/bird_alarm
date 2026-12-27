@@ -189,6 +189,11 @@ class LightClockTest {
     @Test
     fun `绑定 ID 左补零，没绑定的值不认`() {
         assertEquals("00000000ABCD", LightProtocol.normalizeBindId(" abcd "))
+        assertEquals("00000000000F", LightProtocol.normalizeBindId("F"))
+        assertNull(LightProtocol.bindIdError("   "))
+        assertTrue(LightProtocol.bindIdError("000")!!.contains("尚未绑定"))
+        assertTrue(LightProtocol.bindIdError(" ffffffffffff ")!!.contains("尚未绑定"))
+        assertTrue(LightProtocol.bindIdError("G")!!.contains("A 到 F"))
         assertNull(LightProtocol.normalizeBindId("0"))
         assertNull(LightProtocol.normalizeBindId("FFFFFFFFFFFF"))
         assertNull(LightProtocol.normalizeBindId("1234567890123"))

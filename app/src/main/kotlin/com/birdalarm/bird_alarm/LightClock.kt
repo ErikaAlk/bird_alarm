@@ -175,8 +175,20 @@ object LightProtocol {
     fun advertisedBindId(manufacturerData: ByteArray?): String? =
         manufacturerData?.takeIf { it.size >= 6 }?.take(6)?.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
 
-    /** 用户填的绑定 ID 左补零到 12 位；格式不对返回 null。全 0 和全 F 是灯还没绑定时的值。 */
+    private val bindIdPattern = Regex("[0-9A-Fa-f]{1,12}")
+
+    /** 空白表示清除绑定。全 0 和全 F 是灯还没绑定时的值。 */
+    fun bindIdError(text: String): String? {
+        val id = text.trim()
+        return when {
+            id.isEmpty() -> null
+            !bindIdPattern.matches(id) -> "ID 最多 12 位，只含数字和字母 A 到 F"
+            id.all { it == '0' } || id.equals("FFFFFFFFFFFF", ignoreCase = true) ->
+                "这个值表示设备尚未绑定，请填写早鸟派小程序里的账号 ID"
+            else -> null
+        }
+    }
+
     fun normalizeBindId(text: String): String? =
-        text.trim().takeIf { it.matches(Regex("[0-9A-Fa-f]{1,12}")) }?.uppercase()?.padStart(12, '0')
-            ?.takeIf { it != "0".repeat(12) && it != "F".repeat(12) }
+        text.trim().takeIf { it.isNotEmpty() && bindIdError(it) == null }?.uppercase()?.padStart(12, '0')
 }

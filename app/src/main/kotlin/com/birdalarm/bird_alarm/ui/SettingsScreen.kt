@@ -162,7 +162,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         SettingsSheet.BindId -> TextSheet(
             title = "光闹钟绑定 ID", initial = s.lightBindId.trimStart('0'), label = "早鸟派小程序的账号 ID", secret = true,
             footer = "HA 离线且推送失败时，自动用手机蓝牙连接绑定了这个 ID 的光闹钟，直接设置亮灯时间",
-            validate = { v -> if (v.isBlank() || LightProtocol.normalizeBindId(v) != null) null else "ID 最多 12 位，只含数字和字母 A 到 F" },
+            validate = LightProtocol::bindIdError,
             onSave = { v -> Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty()) }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> TextSheet(
