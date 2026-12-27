@@ -93,10 +93,7 @@ fun alarmBroadcastPendingIntent(context: Context, requestCode: Int, at: Long = 0
 // snooze_until 由调用方先写好。响铃时点贪睡（AlarmSoundService.snooze）和开机补排（BootReceiver）共用。
 fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false) {
     if (!Permissions.canSchedule(context)) {
-        AlarmReceiver.showCountdownNotification(
-            context, triggerAt, "贪睡需要精确闹钟权限", "请在贪睡结束前开启权限，才能再次响铃",
-            snooze = true, blocked = true,
-        )
+        AlarmReceiver.showSnoozeNotification(context, triggerAt, exact = false)
         return
     }
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -108,7 +105,7 @@ fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false)
         val pendingIntent = alarmBroadcastPendingIntent(context, AlarmSoundService.SNOOZE_REQUEST_CODE, triggerAt)
         alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, show), pendingIntent)
     }
-    AlarmReceiver.showCountdownNotification(context, triggerAt, "😴 贪睡中", "稍后再次响铃，点“结束贪睡”可提前结束", snooze = true)
+    AlarmReceiver.showSnoozeNotification(context, triggerAt, exact = true)
 }
 
 // 撤掉贪睡(1005)一律走这里：闹钟和 snooze_until 要一起清，只撤闹钟不清记录的话，
