@@ -508,7 +508,9 @@ object Store {
         val request = url to body
         if (!force && request == lastLightPush) return@withLock
         lastLightPush = null
-        val code = postLight(url, body)
+        // 旧版已保存的 HTTP 地址可能受系统策略限制，保留原有蓝牙计划和复查。
+        val blocked = Http.transportError(uri)
+        val code = if (blocked == null) postLight(url, body) else null
         if (revision != lightRevision) return@withLock
         val hhmm = LocalTime.now().hhmm()
         if (code == 200) {
@@ -521,7 +523,7 @@ object Store {
             return@withLock
         }
         lastLightPush = null
-        val online = withContext(Dispatchers.IO) { haOnline(uri) }
+        val online = blocked == null && withContext(Dispatchers.IO) { haOnline(uri) }
         if (revision != lightRevision) return@withLock
         if (online) {
             // HA 恢复在线时可能已改过灯。下次转回蓝牙需要读回核对，即使计划没有变化。
@@ -529,7 +531,7 @@ object Store {
             lightStatus = LightStatus(if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code")
             LightSync.schedule(app, LIGHT_RETRY)
         } else {
-            val delay = pushDirect(force, revision)
+            val delay = pushDirect(force, revision, blocked ?: "HA 离线")
             if (revision == lightRevision) LightSync.schedule(app, delay)
         }
     }
@@ -570,26 +572,26 @@ object Store {
         times.filter { now - it in 0 until LIGHT_GLOW_MINUTES * 60_000L }.maxOrNull()?.plus(LIGHT_GLOW_MINUTES * 60_000L)
 
     /** HA 离线时用蓝牙直接设置光闹钟，返回多久之后再复查。 */
-    private suspend fun pushDirect(force: Boolean, revision: Long): Duration {
+    private suspend fun pushDirect(force: Boolean, revision: Long, reason: String): Duration {
         val millis = System.currentTimeMillis()
         val now = millisToLocal(millis)
         val hhmm = now.toLocalTime().hhmm()
         val bindId = settings.lightBindId
         if (bindId.isEmpty()) {
-            lightStatus = LightStatus("$hhmm HA 离线，填写光闹钟绑定 ID 后可用蓝牙设置")
+            lightStatus = LightStatus("$hhmm $reason。填写光闹钟绑定 ID 后可用蓝牙设置")
             return LIGHT_RECHECK
         }
         // 等待 HA 回应期间可能跨过候选时刻。只有之前已推送的时刻才可能正在亮灯。
         val told = lightTold
         glowEnd(told, millis)?.let { end ->
-            lightStatus = LightStatus("$hhmm HA 离线，日出结束后用蓝牙设置")
+            lightStatus = LightStatus("$hhmm $reason。日出结束后用蓝牙设置")
             return Duration.ofMillis(end - millis).plusMinutes(1)
         }
         val pending = upcomingLightTimes(alarms, skipped(), told, millis)
         val times = pending.map(::millisToLocal)
         val plan = lightPlan(times, now)
         if (plan is LightPlan.Glowing) {
-            lightStatus = LightStatus("$hhmm HA 离线，日出结束后用蓝牙设置")
+            lightStatus = LightStatus("$hhmm $reason。日出结束后用蓝牙设置")
             return Duration.between(now, plan.until).plusMinutes(1)
         }
         // 这一次亮完就要换成下一次的时刻，不等整点的复查
@@ -605,10 +607,10 @@ object Store {
         lastDirect = null
         val previous = savedDirect()
         if (plan == LightPlan.Off && previous == null) {
-            lightStatus = LightStatus("$hhmm HA 离线，暂无本机写入的日出计划")
+            lightStatus = LightStatus("$hhmm $reason。暂无本机写入的日出计划")
             return recheck()
         }
-        lightStatus = LightStatus("HA 离线，正在用蓝牙设置光闹钟…")
+        lightStatus = LightStatus("$reason。正在用蓝牙设置光闹钟…")
         val endpoint = settings.lightWebhook
         try {
             val changed = writeLightPlan(app, bindId, plan, previous.takeIf { plan == LightPlan.Off }) {
@@ -628,14 +630,14 @@ object Store {
             }
         } catch (e: LightClockException) {
             if (lightRevision != revision) return LIGHT_RETRY
-            lightStatus = LightStatus("$hhmm HA 离线，蓝牙设置失败：${e.message}，稍后自动重试")
+            lightStatus = LightStatus("$hhmm $reason。蓝牙设置失败：${e.message}，稍后自动重试")
             return LIGHT_RETRY
         }
         if (lightRevision != revision) return LIGHT_RETRY
         lastDirect = bindId to plan
         lightTold = written
-        lightStatus = if (plan is LightPlan.On) LightStatus("$hhmm HA 离线，已用蓝牙设置", written)
-            else LightStatus("$hhmm HA 离线，已用蓝牙关闭日出唤醒")
+        lightStatus = if (plan is LightPlan.On) LightStatus("$hhmm $reason。已用蓝牙设置", written)
+            else LightStatus("$hhmm $reason。已用蓝牙关闭日出唤醒")
         return recheck()
     }
 
