@@ -89,28 +89,25 @@ object ChinaHolidayData {
     }
 
     /** 用本地缓存填充内存数据（快速、无网络）。 */
-    fun loadCache(store: KeyValueStore, today: LocalDate = LocalDate.now()) {
-        for (year in listOf(today.year, today.year + 1)) store.getString("$DATA_PREFIX$year")?.let {
-            if (!merge(it, year)) store.remove("$FETCHED_PREFIX$year")
+    @Synchronized
+    fun loadCache(store: KeyValueStore, today: LocalDate = LocalDate.now()): Boolean {
+        var changed = false
+        for (year in today.year..today.year + 1) {
+            if (offDays.keys.any { it.year == year }) continue
+            val body = store.getString("$DATA_PREFIX$year") ?: continue
+            if (merge(body, year)) changed = true else store.remove("$FETCHED_PREFIX$year")
         }
+        return changed
     }
 
     /** 后台刷新当年与次年的数据，一周内刷过就跳过；有更新返回 true（调用方据此重排闹钟）。 */
     fun refresh(store: KeyValueStore, fetch: (String) -> String, now: Long = System.currentTimeMillis()): Boolean {
-        var changed = false
-        val year = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).year
+        val today = millisToLocal(now).toLocalDate()
+        var changed = loadCache(store, today)
+        val year = today.year
         for (y in listOf(year, year + 1)) {
             val fetchedAt = store.getLong("$FETCHED_PREFIX$y") ?: 0L
-            val cache = store.getString("$DATA_PREFIX$y")
-            if (cache != null && holidayCacheFresh(fetchedAt, now)) {
-                if (offDays.keys.any { it.year == y }) continue
-                // 跨年或调整系统日期后，该年的缓存可能还没有读入内存。
-                if (merge(cache, y)) {
-                    changed = true
-                    continue
-                }
-                store.remove("$FETCHED_PREFIX$y")
-            }
+            if (store.getString("$DATA_PREFIX$y") != null && holidayCacheFresh(fetchedAt, now)) continue
             try {
                 val body = fetch("https://timor.tech/api/holiday/year/$y")
                 val previous = offDays

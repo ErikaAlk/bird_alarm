@@ -100,6 +100,7 @@ object Store {
     private val downloadLock = Mutex()
     /** 节假日缓存读完才算准备好，在那之前算出来的响铃时间可能不对。 */
     private val calendarReady = CompletableDeferred<Unit>()
+    private var scheduledYear = 0
     private var holidayRefresh: Job? = null
 
     var alarms by mutableStateOf<List<BirdAlarm>>(emptyList())
@@ -195,7 +196,9 @@ object Store {
         updateSoundPool()
         AlarmControl.saveFadeIn(app, settings.fadeInSeconds)
         scope.launch {
-            withContext(Dispatchers.IO) { ChinaHolidayData.loadCache(kv) }
+            val today = LocalDate.now()
+            withContext(Dispatchers.IO) { ChinaHolidayData.loadCache(kv, today) }
+            scheduledYear = today.year
             calendarReady.complete(Unit)
             calendarVersion++
             if (syncOnStart) launch { resync() }
@@ -359,7 +362,14 @@ object Store {
         clockChanged: Boolean = false,
     ) = syncLock.withLock {
         calendarReady.await()
-        if (!refreshSchedule() && onlyIfChanged) return@withLock
+        val today = LocalDate.now()
+        val yearChanged = scheduledYear != today.year
+        if (yearChanged) {
+            withContext(Dispatchers.IO) { ChinaHolidayData.loadCache(kv, today) }
+            scheduledYear = today.year
+            calendarVersion++
+        }
+        if (!refreshSchedule() && onlyIfChanged && !yearChanged) return@withLock
         // 下面这些判断要放在最后一个挂起点之后：等课表的时候可能刚好响铃、贪睡。
         // 编辑或补足队列时若已开始响铃，仍要更新后续正式闹钟。
         // 直接看引擎的状态：后台复查时没有 Activity 在监听，ringingAsset 不会更新
