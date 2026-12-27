@@ -69,13 +69,14 @@ object BirdPhotos {
         }
     }
 
-    private fun readCache(raw: String?, now: Long): PhotoResult? {
+    internal fun readCache(raw: String?, now: Long): PhotoResult? {
         if (raw.isNullOrEmpty()) return null
         return try {
             val data = JSONObject(raw)
             val url = data.optStringOrNull("url")
+            val credit = data.optStringOrNull("attribution")?.trim().orEmpty()
             when {
-                !url.isNullOrEmpty() -> PhotoResult(PhotoStatus.Found, BirdPhoto(url, data.optString("attribution")))
+                !url.isNullOrBlank() && validCredit(credit) -> PhotoResult(PhotoStatus.Found, BirdPhoto(url, credit))
                 data.optBoolean("none") && now - data.optLong("ts") in 0 until NEGATIVE_TTL_MILLIS -> PhotoResult(PhotoStatus.None)
                 else -> null
             }
@@ -128,17 +129,33 @@ object BirdPhotos {
         for (key in pages.keys()) {
             val info = pages.getJSONObject(key).optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
             if (!info.optString("mime").startsWith("image/")) continue
-            val url = info.optStringOrNull("thumburl") ?: info.optStringOrNull("url") ?: continue
+            val url = info.optStringOrNull("thumburl")?.takeIf { it.isNotBlank() }
+                ?: info.optStringOrNull("url")?.takeIf { it.isNotBlank() } ?: continue
             val meta = info.optJSONObject("extmetadata")
-            val author = plainText(meta?.optJSONObject("Artist")?.optString("value").orEmpty())
-            val license = plainText(meta?.optJSONObject("LicenseShortName")?.optString("value").orEmpty())
-            if (license.isBlank() || author.isBlank()) continue
-            return PhotoResult(PhotoStatus.Found, BirdPhoto(url, listOf("Wikimedia Commons", author, license).filter { it.isNotEmpty() }.joinToString(" · ")))
+            val author = plainText(meta?.optJSONObject("Artist")?.optStringOrNull("value").orEmpty())
+            val license = plainText(meta?.optJSONObject("LicenseShortName")?.optStringOrNull("value").orEmpty())
+            if (license !in commonsLicenses || author.isBlank()) continue
+            return PhotoResult(PhotoStatus.Found, BirdPhoto(url, "Wikimedia Commons · $author · $license"))
         }
         return PhotoResult(PhotoStatus.None)
     }
 
     private val allowedLicenses = CC_LICENSES.split(',').toSet()
+    private val commonsLicenses = buildSet {
+        add("CC0")
+        add("CC0 1.0")
+        for (code in allowedLicenses - "cc0") {
+            val label = code.uppercase().replaceFirst('-', ' ')
+            for (version in listOf("1.0", "2.0", "2.5", "3.0", "4.0")) add("$label $version")
+        }
+    }
+
+    private fun validCredit(credit: String): Boolean {
+        if (credit.startsWith("iNaturalist · ")) return credit.removePrefix("iNaturalist · ").isNotBlank()
+        if (!credit.startsWith("Wikimedia Commons · ")) return false
+        val detail = credit.removePrefix("Wikimedia Commons · ")
+        return detail.substringBeforeLast(" · ", "").isNotBlank() && detail.substringAfterLast(" · ") in commonsLicenses
+    }
 
     // 保留完整署名。
     private fun plainText(html: String): String {
