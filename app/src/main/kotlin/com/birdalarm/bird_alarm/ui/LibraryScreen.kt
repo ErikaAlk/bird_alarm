@@ -259,7 +259,7 @@ private fun DailyBirdCard(bird: BirdName) {
         Row(Modifier.fillMaxWidth().padding(L.paddingH), verticalAlignment = Alignment.CenterVertically) {
             when {
                 sound != null && sound.playable ->
-                    CoButton(if (Store.previewing == sound.id) "暂停" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
+                    CoButton(if (Store.previewing == sound.id) "停止" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
                 isDownloading(speciesKey) -> DownloadState(speciesKey)
                 else -> CoButton("下载", { Store.downloadSpecies(bird) }, size = CoButtonSize.Small)
             }
