@@ -442,8 +442,12 @@ object AlarmControl {
     fun editFadeIn(context: Context, seconds: Int) =
         nativePrefs(context).edit().putInt("fade_in_seconds", seconds.coerceIn(0, 300))
 
-    fun saveSoundPool(context: Context, pool: List<Pair<String, String>>) {
+    internal const val FAILED_RECORDINGS = "failed_recordings"
+
+    fun saveSoundPool(context: Context, pool: List<Pair<String, String>>, failed: Set<String>) {
         val editor = nativePrefs(context).edit()
+        if (failed.isEmpty()) editor.remove(FAILED_RECORDINGS)
+        else editor.putStringSet(FAILED_RECORDINGS, failed)
         if (pool.isEmpty()) {
             editor.remove("sound_pool").remove("sound_names")
         } else {
