@@ -38,7 +38,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     通知取消以当前等待投递的时刻为准，到点后仍可跳过或结束贪睡。正式闹钟还须核对整组来源 ID。
     通知受阻后返回应用时按当前队列和贪睡截止时间补发缺失的倒计时通知，不重新注册响铃广播。
     首次解锁前只用已存时刻。解锁后由 `refreshQueue` 补足 8 次，系统时间或时区变化也触发重算。正式响铃或跳过后剩余不超过 3 次就补足，使用 `goAsync` 等待排程完成。补足队列保留当前播放和贪睡，下一次未变时响铃中只更新时刻表。
-    `upcoming_local_times` 和 `skipped_local_times` 分别保留排程和跳过记录的本地设定时间。换时区时只换算仍在队列中的来源，夏令时顺延后同刻触发的来源可以重新分开。排程只读当前时区未来的跳过记录，保存时清理在所有时区均已过期的记录。贪睡使用绝对时刻。
+    `upcoming_local_times` 和 `skipped_local_times` 分别保留排程和跳过记录的本地设定时间。换时区时只换算仍在队列中的来源和 `deferred_local_times` 中因换区暂时过期的来源，夏令时顺延后同刻触发的来源可以重新分开。重新排程或全部取消时清空暂存时刻。排程只读当前时区未来的跳过记录，保存时清理在所有时区均已过期的记录。贪睡使用绝对时刻。
     **重启后不解锁也能排、能响**（v2.0.3）：`BootReceiver` / `AlarmReceiver` / `AlarmSoundService` 标了 `directBootAware`，引擎 prefs 在设备加密存储（见下）。
     这三个组件和它们调到的代码**只能碰设备加密存储和 APK 里的东西**：`bird_alarm_app`、`filesDir`、`cacheDir` 解锁前都读不到（凭据加密存储），
     下载的鸟鸣也在那里，所以 `ringablePool()` 会跳过读不到的文件、只从内置的里抽。

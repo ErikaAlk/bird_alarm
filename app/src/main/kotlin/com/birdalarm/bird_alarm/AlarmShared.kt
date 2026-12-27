@@ -267,6 +267,7 @@ object AlarmControl {
     const val SOURCES = "upcoming_alarm_ids"
     private const val GROUPS = "upcoming_alarm_groups"
     private const val LOCAL = "upcoming_local_times"
+    private const val DEFERRED = "deferred_local_times"
     const val SKIPPED_LOCAL = "skipped_local_times"
     const val SKIPPED_IDS = "skipped_alarm_ids"
     private const val ZONE = "upcoming_zone"
@@ -283,9 +284,14 @@ object AlarmControl {
         val queue = readUpcomingTriggers(context).associateWith { at ->
             saved[at] ?: setOfNotNull(sources.optStringOrNull(at.toString()))
         }
-        val upcoming = prefs.localTimes(LOCAL).retainSources(queue, previous)
+        val (upcoming, deferred) = queueAfterZoneChange(
+            prefs.localTimes(LOCAL), queue, prefs.localTimes(DEFERRED), previous, zone, System.currentTimeMillis(),
+        )
         val skipped = prefs.localSkips(previous)
-        prefs.edit().saveQueue(upcoming.inZone(zone), upcoming, zone).saveSkipped(skipped.inZone(zone), skipped)
+        prefs.edit().saveQueue(upcoming.inZone(zone), upcoming, zone)
+            .putString(DEFERRED, deferred.takeIf { it.isNotEmpty() }?.let(::encodeLocalGroups))
+            .saveSkipped(skipped.inZone(zone), skipped)
+        if (upcoming.isEmpty() && queue.isNotEmpty()) disarmRegular(context)
     }
 
     private fun SharedPreferences.localTimes(key: String) = decodeLocalGroups(getString(key, "{}")!!)
@@ -306,7 +312,7 @@ object AlarmControl {
      * 响铃期间可只更新后续时刻，不重复注册已排好的广播。
      */
     internal fun schedule(context: Context, upcoming: Map<Long, Set<String>>, arm: Boolean, local: LocalGroups) {
-        nativePrefs(context).edit().saveQueue(upcoming, local, ZoneId.systemDefault()).apply()
+        nativePrefs(context).edit().remove(DEFERRED).saveQueue(upcoming, local, ZoneId.systemDefault()).apply()
         if (arm) armAlarmAt(context, upcoming.keys.min(), checkExisting = true)
     }
 
@@ -319,12 +325,16 @@ object AlarmControl {
     }
 
     fun cancelRegular(context: Context) {
+        disarmRegular(context)
+        nativePrefs(context).edit().remove(SOURCES).remove(GROUPS).remove(LOCAL).remove(DEFERRED)
+            .putString("upcoming_triggers", "").apply()
+    }
+
+    private fun disarmRegular(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1001))
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1004))
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))
-        // 闹钟被整体取消：清掉「接下来若干次」，免得续排逻辑据陈旧值误排
-        nativePrefs(context).edit().remove(SOURCES).remove(GROUPS).remove(LOCAL).putString("upcoming_triggers", "").apply()
         clearRegularNotifications(context)
     }
 

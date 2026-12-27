@@ -373,6 +373,23 @@ internal fun <T> skipGroup(previous: Map<T, Set<String>>, at: T, ids: Set<String
 // 合并后的实际时刻无法反推跳时前的设定时间，另存本地日期和时间。
 internal typealias LocalGroups = Map<LocalDateTime, Set<String>>
 
+internal data class ZoneQueue(val active: LocalGroups, val deferred: LocalGroups)
+
+/** 首次解锁前无法从闹钟设置重算。保留因换区暂时过期的时刻，已响过和已跳过的来源由当前队列剔除。 */
+internal fun queueAfterZoneChange(
+    local: LocalGroups, queue: Map<Long, Set<String>>, deferred: LocalGroups,
+    previous: ZoneId, zone: ZoneId, now: Long,
+): ZoneQueue {
+    val active = linkedMapOf<LocalDateTime, Set<String>>()
+    val later = linkedMapOf<LocalDateTime, Set<String>>()
+    for ((time, ids) in deferred + local.retainSources(queue, previous)) {
+        val at = time.epochMillis(zone)
+        if (at > now || awaitingDelivery(at, now)) active[time] = ids
+        else if (time.epochMillis(ZoneOffset.MIN) > now) later[time] = ids
+    }
+    return ZoneQueue(active, later)
+}
+
 // 向东切换时本地时间可能已过，切回后仍应跳过。仅在所有合法时区都已过期时丢弃。
 internal fun LocalGroups.retainSkips(now: Long): LocalGroups =
     filterKeys { it.epochMillis(ZoneOffset.MIN) > now }
