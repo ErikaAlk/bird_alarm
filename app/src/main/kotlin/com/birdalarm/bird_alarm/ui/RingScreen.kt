@@ -4,8 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -107,7 +108,7 @@ fun RingScreen(asset: String, trigger: Long) {
         passed = false
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(c.bg.current).pointerInput(Unit) {
             val tracker = VelocityTracker()
             var crossedDuringDrag = false
@@ -139,33 +140,43 @@ fun RingScreen(asset: String, trigger: Long) {
                     Haptics.vibrate(context, HapticPattern.Tick)
                 }
             }
-        },
+        }.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
-        Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 24.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            SwipeHint(Glyph.ChevronUp, if (passed && drag < 0) "松手关闭闹钟" else "上滑关闭闹钟", progress = (-drag / SWIPE_THRESHOLD_DP).coerceIn(0f, 1f))
-            // 内容跟着手指走一点点，手势有「拖得动」的实感
+        val wide = maxWidth > maxHeight && maxWidth >= 440.dp
+        val short = maxHeight < (if (wide) 270.dp else 500.dp) || density.fontScale > 1.3f
+        val compact = wide || short
+
+        @Composable
+        fun info(modifier: Modifier) {
             Column(
-                Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = drag * 0.35f * density.density },
+                modifier.graphicsLayer { translationY = drag * 0.35f * density.density },
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val clock = if (short) CoTokens.Type.displayM else CoTokens.Type.displayL
                 BasicText(
                     now.toLocalTime().hhmm(),
-                    style = CoTokens.Type.displayL.dp().copy(color = c.label1.current, fontWeight = FontWeight(CoTokens.Type.displayM.weight)),
+                    style = clock.dp().copy(color = c.label1.current, fontWeight = FontWeight(CoTokens.Type.displayM.weight)),
                 )
-                BasicText(label, style = CoTokens.Type.headlineS.toTextStyle().copy(color = c.label2.current, textAlign = TextAlign.Center))
-                Spacer(Modifier.height(48.dp))
+                BasicText(label, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis,
+                    style = CoTokens.Type.headlineS.toTextStyle().copy(color = c.label2.current, textAlign = TextAlign.Center))
+                Spacer(Modifier.height(if (compact) 12.dp else 48.dp))
+                val title = if (short) CoTokens.Type.headlineM else CoTokens.Type.headlineL
                 BasicText(
-                    sound.cnName, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = CoTokens.Type.headlineL.toTextStyle().copy(color = c.label1.current, textAlign = TextAlign.Center),
+                    sound.cnName, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+                    style = title.toTextStyle().copy(color = c.label1.current, textAlign = TextAlign.Center),
                 )
                 if (sound.source.isNotEmpty()) {
-                    BasicText(sound.source, Modifier.padding(top = 4.dp), style = CoTokens.Type.bodyS.toTextStyle().copy(color = c.label2.current, textAlign = TextAlign.Center))
+                    BasicText(sound.source, Modifier.padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = CoTokens.Type.bodyS.toTextStyle().copy(color = c.label2.current, textAlign = TextAlign.Center))
                 }
             }
+        }
+
+        @Composable
+        fun ColumnScope.controls() {
+            SwipeHint(Glyph.ChevronUp, if (passed && drag < 0) "松手关闭闹钟" else "上滑关闭闹钟", progress = (-drag / SWIPE_THRESHOLD_DP).coerceIn(0f, 1f))
+            if (wide) Spacer(Modifier.height(16.dp)) else info(Modifier.weight(1f).fillMaxWidth())
             CoButton("关闭闹钟", { act(Swipe.Dismiss) }, Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
             CoButton("贪睡 ${AlarmSoundService.SNOOZE_MINUTES} 分钟", { act(Swipe.Snooze) }, Modifier.fillMaxWidth(), type = CoButtonType.Secondary)
@@ -174,6 +185,16 @@ fun RingScreen(asset: String, trigger: Long) {
                 Glyph.ChevronDown, if (passed && drag > 0) "松手贪睡" else "下滑贪睡 ${AlarmSoundService.SNOOZE_MINUTES} 分钟",
                 progress = (drag / SWIPE_THRESHOLD_DP).coerceIn(0f, 1f),
             )
+        }
+
+        if (wide) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                info(Modifier.weight(1f))
+                Spacer(Modifier.width(32.dp))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { controls() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) { controls() }
         }
     }
 }
