@@ -49,10 +49,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     2026-09-26 在 API 36 模拟器上实测：`adb install -r` 本身不清闹钟（停用接收器照样在），`MY_PACKAGE_REPLACED` 只是兜底。
     **ColorOS 真机上覆盖安装会清掉闹钟**（2026-12-25，PJZ110）：熄屏时安装，一分半钟后进程仍未启动、闹钟一个不剩，打开 App 才补排。用 adb 装完必须启动一次 App。
   - `AlarmReceiver.kt`：正式闹钟的两路广播按 `upcoming_triggers` 首项核对，贪睡按 `snooze_until` 核对。先验证来源和时刻再撤销排程。正式倒计时通知 1010，贪睡通知 1017。`upcoming_alarm_groups` 保存每次响铃的全部闹钟 ID，`skipped_alarm_ids` 按时刻记录已跳过的 ID。旧版 `skipped_triggers`、`skip_trigger_at` 仍按整个时刻跳过。`upcoming_alarm_ids` 保存首个闹钟 ID，响铃后 `active_alarm_id` 跟踪贪睡来源。
-  - `AlarmSoundService.kt`：前台服务，持续播放 + 响铃通知（id=`1001`，唯一）+ 贪睡（`ACTION_SNOOZE`，5 分钟）。只在真正响铃时存在；`ACTION_ARM` 只有「测试闹钟」在用。
+  - `AlarmSoundService.kt`：前台服务，负责响铃和测试倒计时，通知 id=`1001`。贪睡（`ACTION_SNOOZE`）5 分钟。`ACTION_ARM` 只用于测试。设置与通知通过测试截止时间核对取消操作，正式响铃接管后作废。
     正式响铃由接收器确定鸟鸣、传递当轮 URI 并调用 `prepareAlarmWake`。服务先发布前台通知，再申请音频焦点并播放。申请和归还焦点都使用 applicationContext 的 AudioManager。
     进程中断后，`BirdApplication.onCreate` 将旧的 `ringing_asset` 暂存在内存并清除界面标记。系统以空 Intent 重建服务或重新投递当轮 URI 时仅取回一次原鸟鸣，保留原触发时刻。已登记贪睡、主动关闭和新的响铃都不能恢复旧播放。
     媒体服务中断时，`NativeAlarmPlayer` 按播放器实例和当前触发时刻校验，释放失效播放器和音频焦点，延续渐响进度重建一次播放器。关闭、贪睡和新一轮播放取消待执行的恢复。
+    测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
   - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
