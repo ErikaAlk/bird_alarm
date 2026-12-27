@@ -105,6 +105,42 @@ class AlarmReceiver : BroadcastReceiver() {
         const val COUNTDOWN_CHANNEL_ID = "bird_alarm_countdown"
         const val PRE_ALARM_LEAD_MILLIS = 10 * 60 * 1000L
 
+        // 冷启动由引擎恢复排程。进程仍在时，只在通知受阻后补发，避免重新显示用户主动划掉的通知。
+        private var countdownBlocked = false
+
+        private fun NotificationManager.countdownEnabled() = areNotificationsEnabled() &&
+            getNotificationChannel(COUNTDOWN_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+
+        fun refreshCountdownAccess(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (!manager.countdownEnabled()) {
+                countdownBlocked = true
+                return
+            }
+            if (!countdownBlocked) return
+            countdownBlocked = false
+            val active = manager.activeNotifications.map { it.id }
+            val now = System.currentTimeMillis()
+            val regular = readUpcomingTriggers(context).firstOrNull()
+            val snooze = nativePrefs(context).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
+            val exact = Permissions.canSchedule(context)
+            if (exact && regular != null && regular - now in 1..PRE_ALARM_LEAD_MILLIS && COUNTDOWN_NOTIFICATION_ID !in active) {
+                showCountdownNotification(context, regular)
+            }
+            if (snooze > now && SNOOZE_NOTIFICATION_ID !in active) showSnoozeNotification(context, snooze, exact)
+        }
+
+        fun showSnoozeNotification(context: Context, at: Long, exact: Boolean) {
+            if (exact) {
+                showCountdownNotification(context, at, "😴 贪睡中", "稍后再次响铃，点“结束贪睡”可提前结束", snooze = true)
+            } else {
+                showCountdownNotification(
+                    context, at, "贪睡需要精确闹钟权限", "请在贪睡结束前开启权限，才能再次响铃",
+                    snooze = true, blocked = true,
+                )
+            }
+        }
+
         // 倒计时通知（动态倒计时 + 「关闭闹钟」按钮）。响铃前 10 分钟用它预告；贪睡时也复用它显示
         // 「N 分钟后再响」并支持提前关。Android 16 (API 36) 上请求提级为 Live Update（状态栏胶囊/锁屏/息屏常驻）。
         fun showCountdownNotification(
@@ -129,6 +165,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             notificationManager.createNotificationChannel(channel)
+            if (!notificationManager.countdownEnabled()) {
+                countdownBlocked = true
+                return
+            }
 
             val contentIntent = PendingIntent.getActivity(
                 context,

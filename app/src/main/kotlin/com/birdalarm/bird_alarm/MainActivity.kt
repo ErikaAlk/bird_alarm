@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Store.onRinging(AlarmControl.ringingAsset(this))
         Store.refreshOnResume()
+        AlarmReceiver.refreshCountdownAccess(this)
     }
 
     override fun onStop() {
