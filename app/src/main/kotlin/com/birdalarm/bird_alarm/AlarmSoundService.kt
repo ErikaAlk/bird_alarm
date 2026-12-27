@@ -10,6 +10,9 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 
 class AlarmSoundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -36,12 +39,26 @@ class AlarmSoundService : Service() {
             }
         }
         when (intent?.action) {
+            ACTION_CANCEL_TEST -> {
+                if (armedRunnable != null && intent.data == testUri(testAt)) {
+                    clearTest()
+                    if (AlarmControl.ringingAsset(this) == null) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                }
+                if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 NativeAlarmPlayer.stop(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_ARM -> {
+                if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
                 val triggerAtMillis = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)
                 arm(triggerAtMillis)
                 return START_STICKY
@@ -62,8 +79,7 @@ class AlarmSoundService : Service() {
     }
 
     override fun onDestroy() {
-        armedRunnable?.let { handler.removeCallbacks(it) }
-        armedRunnable = null
+        clearTest()
         // stopSelf 后旧服务的销毁可能晚于下一次闹钟广播，不能清除新一轮待播放的鸟鸣。
         val current = nativePrefs(this).getLong(AlarmControl.LAST_TRIGGER, 0L)
         if (matchesRingingRound(playingTrigger, current, AlarmControl.ringingAsset(this))) {
@@ -72,21 +88,28 @@ class AlarmSoundService : Service() {
         super.onDestroy()
     }
 
-    private fun arm(triggerAtMillis: Long) {
-        startForeground(NOTIFICATION_ID, buildNotification(isRinging = false, triggerAtMillis = triggerAtMillis))
+    private fun clearTest() {
         armedRunnable?.let { handler.removeCallbacks(it) }
+        armedRunnable = null
+        testAt = 0L
+    }
+
+    private fun arm(triggerAtMillis: Long) {
+        testAt = triggerAtMillis
+        startForeground(NOTIFICATION_ID, buildNotification(isRinging = false, triggerAtMillis = triggerAtMillis))
         val delay = (triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
-        armedRunnable = Runnable { ring() }
+        armedRunnable = Runnable {
+            if (AlarmControl.ringingAsset(this) == null) ring() else clearTest()
+        }
         handler.postDelayed(armedRunnable!!, delay)
     }
 
     private fun ring(keepTrigger: Boolean = false, wakeRequested: Boolean = false) {
-        armedRunnable?.let { handler.removeCallbacks(it) }
-        armedRunnable = null
+        clearTest()
         val prefs = nativePrefs(this)
         val fullScreen = if (!wakeRequested) {
             val editor = prefs.edit().putBoolean("launch_alarm", true)
-            if (!keepTrigger) editor.putLong(AlarmControl.LAST_TRIGGER, System.currentTimeMillis())
+            if (!keepTrigger) editor.remove(AlarmControl.ACTIVE_ID).putLong(AlarmControl.LAST_TRIGGER, System.currentTimeMillis())
             editor.apply()
             prepareAlarmWake(this, "bird_alarm:service_wake", postingNotification = true)
         } else false
@@ -184,15 +207,21 @@ class AlarmSoundService : Service() {
         val contentText =
             if (isRinging) {
                 "正在叫的是“${currentBirdName()}”"
+            } else if (triggerAtMillis > 0) {
+                "倒计时结束后响铃"
             } else {
                 "下一次鸟鸣闹钟已守护"
             }
-        val title = if (isRinging) "🐦 鸟瘾闹钟正在响起" else "鸟瘾闹钟已启用"
+        val title = when {
+            isRinging -> "🐦 鸟瘾闹钟正在响起"
+            triggerAtMillis > 0 -> "测试闹钟"
+            else -> "鸟瘾闹钟已启用"
+        }
         return Notification.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
             .setContentText(contentText)
-            .setTicker(if (isRinging) "鸟瘾闹钟正在响铃" else "鸟瘾闹钟已启用")
+            .setTicker(title)
             .setCategory(if (isRinging) Notification.CATEGORY_ALARM else Notification.CATEGORY_STATUS)
             .setPriority(if (isRinging) Notification.PRIORITY_MAX else Notification.PRIORITY_LOW)
             .setOngoing(true)
@@ -202,6 +231,15 @@ class AlarmSoundService : Service() {
             .setShowWhen(true)
             .apply {
                 if (isRinging) setFullScreenIntent(contentIntent, true)
+                if (!isRinging && triggerAtMillis > 0) {
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                    val cancel = PendingIntent.getService(
+                        this@AlarmSoundService, 1019, cancelTestIntent(this@AlarmSoundService, triggerAtMillis),
+                        PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    addAction(android.R.drawable.ic_menu_close_clear_cancel, "取消测试", cancel)
+                }
             }
             .setContentIntent(contentIntent)
             .apply {
@@ -222,6 +260,13 @@ class AlarmSoundService : Service() {
     }
 
     companion object {
+        var testAt by mutableLongStateOf(0L)
+            private set
+        private const val ACTION_CANCEL_TEST = "com.birdalarm.bird_alarm.CANCEL_TEST"
+        private fun testUri(at: Long) = android.net.Uri.parse("birdalarm://test/$at")
+        fun cancelTestIntent(context: android.content.Context, at: Long) =
+            Intent(context, AlarmSoundService::class.java).setAction(ACTION_CANCEL_TEST).setData(testUri(at))
+
         const val ACTION_ARM = "com.birdalarm.bird_alarm.ARM_ALARM_SOUND"
         const val ACTION_RING = "com.birdalarm.bird_alarm.RING_ALARM_SOUND"
         const val ACTION_STOP = "com.birdalarm.bird_alarm.STOP_ALARM_SOUND"

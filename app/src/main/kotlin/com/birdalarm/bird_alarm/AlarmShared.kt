@@ -339,7 +339,7 @@ object AlarmControl {
      * （Flutter 版会撤，测试铃要是被贪睡掉，正常闹钟就一直空着，直到下次重排）。
      */
     fun test(context: Context) {
-        nativePrefs(context).edit().remove(ACTIVE_ID).putBoolean("launch_alarm", false).apply()
+        if (AlarmSoundService.testAt != 0L || ringingAsset(context) != null) return
         val intent = Intent(context, AlarmSoundService::class.java)
             .setAction(AlarmSoundService.ACTION_ARM)
             .putExtra(AlarmSoundService.EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis() + 10_000)

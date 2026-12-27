@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,8 @@ import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
 import com.birdalarm.bird_alarm.AlarmPermission
+import com.birdalarm.bird_alarm.AlarmSoundService
+import kotlinx.coroutines.delay
 import com.birdalarm.bird_alarm.BirdAlarmAssets
 import com.birdalarm.bird_alarm.BuildConfig
 import com.birdalarm.bird_alarm.LightProtocol
@@ -125,11 +128,22 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
             CardGroup {
                 row { p -> CoListItem("云端备份", p, trailing = CoTrailing.Arrow, onClick = { click.erikaalk.backup.CloudBackup.open(context) }) }
                 row { p -> CoListItem("权限自检", p, trailing = CoTrailing.Arrow, onClick = onOpenPermissions) }
-                // 就地执行的动作：行尾写“运行”，不用箭头（箭头意味着进下一页）
                 row { p ->
-                    CoListItem("测试闹钟", p, summary = "10 秒后响一次", trailing = CoTrailing.Custom {
-                        BasicText("运行", style = L.summary.toTextStyle().copy(color = coThemeColor.primaryText.current))
-                    }, onClick = { Store.testAlarm() })
+                    val at = AlarmSoundService.testAt
+                    val summary = if (at == 0L) "10 秒后响一次" else produceState("即将响铃", at) {
+                        while (true) {
+                            val left = at - System.currentTimeMillis()
+                            if (left <= 0) {
+                                value = "即将响铃"
+                                break
+                            }
+                            value = "${(left + 999) / 1000} 秒后响铃"
+                            delay((left - 1) % 1000 + 1)
+                        }
+                    }.value
+                    CoListItem("测试闹钟", p, summary = summary, trailing = CoTrailing.Custom {
+                        BasicText(if (at == 0L) "运行" else "取消测试", style = L.summary.toTextStyle().copy(color = coThemeColor.primaryText.current))
+                    }, onClick = { Store.testAlarm(at) })
                 }
             }
         }

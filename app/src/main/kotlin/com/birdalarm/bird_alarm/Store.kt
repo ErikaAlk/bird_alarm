@@ -650,13 +650,16 @@ object Store {
             ?: BirdSound("ringing", BirdAlarmAssets.cnNameFor(app, asset), "", "", "")
     }
 
-    fun testAlarm() {
+    fun testAlarm(testAt: Long) {
+        if (testAt > 0L) {
+            app.startService(AlarmSoundService.cancelTestIntent(app, testAt))
+            return
+        }
         if (AlarmControl.snoozePending(app)) {
             toast("贪睡结束后可测试闹钟")
             return
         }
         AlarmControl.test(app)
-        toast("已安排 10 秒后响铃")
     }
 
     // ─────────────────────────── 设置 ───────────────────────────
