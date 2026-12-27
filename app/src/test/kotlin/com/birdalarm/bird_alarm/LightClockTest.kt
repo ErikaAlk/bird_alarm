@@ -66,6 +66,19 @@ class LightClockTest {
     }
 
     @Test
+    fun `换地址后同一绑定仅在确认关闭日出时匹配旧地址`() {
+        val device = directDeviceKey("lamp", "old")
+        val pending = setOf("old", "other")
+        fun source(plan: LightPlan) = pendingDirectEndpoint(true, "new", "lamp", pending, device, plan)
+        assertEquals("old", source(lightPlan(emptyList(), at(28, 6, 0))))
+        assertNull(source(LightPlan.On(at(28, 7, 0), 1)))
+        assertNull(source(LightPlan.Glowing(at(28, 7, 40))))
+        assertNull(pendingDirectEndpoint(true, "new", "different", pending, device, LightPlan.Off))
+        assertNull(pendingDirectEndpoint(true, "new", "lamp", setOf("other"), device, LightPlan.Off))
+        assertNull(pendingDirectEndpoint(true, "new", "lamp", pending, null, LightPlan.Off))
+    }
+
+    @Test
     fun `直连日出按星期重复即使超过 HA 取消期限仍需复查`() {
         val pending = setOf("old")
         assertEquals(java.time.Duration.ofHours(6), unlinkRetryDelay(pending, 10, 11, "old"))

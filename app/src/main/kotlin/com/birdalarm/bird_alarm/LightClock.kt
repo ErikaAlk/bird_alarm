@@ -30,8 +30,11 @@ internal fun directDeviceKey(bindId: String, endpoint: String): String =
 
 internal fun pendingDirectEndpoint(
     linked: Boolean, endpoint: String, bindId: String, pending: Set<String>, device: String?,
+    plan: LightPlan? = null,
 ): String? {
-    if (bindId.isBlank() || device == null || linked && endpoint.isNotBlank()) return null
+    if (bindId.isBlank() || device == null) return null
+    // 新地址仍在联动时，只有明确算出无需亮灯才能取消旧地址写给同一设备的日出。
+    if (linked && endpoint.isNotBlank() && plan != LightPlan.Off) return null
     return pending.singleOrNull { device == directDeviceKey(bindId, it) }
 }
 
