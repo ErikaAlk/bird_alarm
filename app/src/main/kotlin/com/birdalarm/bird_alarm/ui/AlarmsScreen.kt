@@ -135,6 +135,12 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
                 Footer("闹钟记录无法读取，已安排的闹钟仍可能响铃。请在“设置”的“云端备份”中恢复完整备份。")
             }
         } else if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
+        if (canSchedule && Store.scheduleUnavailable && alarms.any { it.enabled && it.rule == RepeatRule.ClassSchedule }) {
+            item(key = "scheduleUnavailable") {
+                Footer("暂时无法读取课表，课表闹钟将在工作日按早八时间响铃。")
+                Spacer(Modifier.height(AlarmCardGap))
+            }
+        }
         items(alarms, key = { it.id }) { alarm ->
             AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit) { enabled ->
                 Store.setEnabled(alarm.id, enabled)
