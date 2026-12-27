@@ -214,24 +214,30 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
+        // 退场动画结束前，按钮仍可能收到第二次点击。
+        var closing by remember { mutableStateOf(false) }
+        fun finish(action: () -> Unit) {
+            if (closing) return
+            closing = true
+            action()
+            close()
+        }
+        fun save() = onSaved(
+            BirdAlarm(
+                id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
+                time = time(),
+                repeatDays = days.toSet(),
+                rule = rule,
+                enabled = existing?.enabled ?: true,
+                label = label.trim().ifEmpty { BirdAlarm.DEFAULT_LABEL },
+                lightLeadMinutes = lead,
+                noEarlyTime = noEarlyTime(),
+            ),
+        )
         CoPanelTitleBar(
             if (existing == null) "新建闹钟" else "编辑闹钟",
-            dismiss = CoBarAction("取消", onClick = close, text = "取消"),
-            confirm = CoBarAction("完成", text = "完成", onClick = {
-                onSaved(
-                    BirdAlarm(
-                        id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
-                        time = time(),
-                        repeatDays = days.toSet(),
-                        rule = rule,
-                        enabled = existing?.enabled ?: true,
-                        label = label.trim().ifEmpty { BirdAlarm.DEFAULT_LABEL },
-                        lightLeadMinutes = lead,
-                        noEarlyTime = noEarlyTime(),
-                    ),
-                )
-                close()
-            }),
+            dismiss = CoBarAction("取消", onClick = { finish {} }, text = "取消", enabled = !closing),
+            confirm = CoBarAction("完成", text = "完成", onClick = { finish(::save) }, enabled = !closing),
         )
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = L.listBottomPadding)) {
             // 课表闹钟分别设置有早八和无早八的时间。
@@ -285,9 +291,9 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
             if (existing != null) {
                 Spacer(Modifier.height(L.groupTop))
                 CoButton(
-                    "删除闹钟", { Store.deleteAlarm(existing.id); close() },
+                    "删除闹钟", { finish { Store.deleteAlarm(existing.id) } },
                     Modifier.fillMaxWidth().padding(horizontal = L.cardMarginH),
-                    type = CoButtonType.Secondary, textColor = CoTokens.Color.error.current,
+                    type = CoButtonType.Secondary, textColor = CoTokens.Color.error.current, enabled = !closing,
                 )
             }
         }
