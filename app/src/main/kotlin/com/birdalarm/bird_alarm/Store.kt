@@ -33,6 +33,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 
 enum class ThemeMode(val key: String, val label: String) {
     System("system", "跟随系统"),
@@ -388,7 +389,7 @@ object Store {
         } else {
             val next = times.keys.first()
             val arm = next != pending && (!ringing || clockChanged || first != next)
-            AlarmControl.schedule(app, times, arm)
+            AlarmControl.schedule(app, times, arm, localGroups(times, alarms, ZoneId.systemDefault()))
         }
     }
 

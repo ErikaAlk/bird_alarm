@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.PowerManager
 import android.os.UserManager
+import java.time.ZoneId
 
 // 原生侧各组件（接收器 / 服务 / 播放器 / 主活动）共用的状态存储文件名。集中成常量，避免某处手抄
 // 出错时静默读到一个空的 prefs，导致 ringing_asset / launch_alarm 等协调标志失灵、闹钟行为出错。
@@ -253,6 +254,8 @@ fun armNextUpcoming(context: Context, throughMillis: Long) {
 object AlarmControl {
     const val SOURCES = "upcoming_alarm_ids"
     private const val GROUPS = "upcoming_alarm_groups"
+    private const val LOCAL = "upcoming_local_times"
+    const val SKIPPED_LOCAL = "skipped_local_times"
     const val SKIPPED_IDS = "skipped_alarm_ids"
     private const val ZONE = "upcoming_zone"
 
@@ -262,25 +265,25 @@ object AlarmControl {
         val zone = java.time.ZoneId.systemDefault()
         val previous = prefs.getString(ZONE, null)?.let(java.time.ZoneId::of) ?: return
         if (previous == zone) return
-        fun convert(at: Long) = millisToLocal(at, previous).epochMillis(zone)
         val sources = org.json.JSONObject(prefs.getString(SOURCES, "{}")!!)
-        val converted = org.json.JSONObject()
-        val queue = readUpcomingTriggers(context)
-        val times = queue.map { at ->
-            val local = convert(at)
-            sources.optStringOrNull(at.toString())?.let { converted.put(local.toString(), it) }
-            local
-        }.distinct().sorted()
-        val groups = remapQueuedIds(queue, decodeTriggerIds(prefs.getString(GROUPS, "{}")!!), ::convert)
-        for ((at, ids) in groups) {
-            converted.put(at.toString(), ids.first())
+        val saved = decodeTriggerIds(prefs.getString(GROUPS, "{}")!!)
+        // 续排只推进时刻表，排除已经响过或跳过的来源。
+        val queue = readUpcomingTriggers(context).associateWith { at ->
+            saved[at] ?: setOfNotNull(sources.optStringOrNull(at.toString()))
         }
-        val skipped = skippedTriggers(context)
-        prefs.edit().putString(ZONE, zone.id)
-            .putString(SOURCES, converted.toString())
-            .putString(GROUPS, encodeTriggerIds(groups))
-            .putString("upcoming_triggers", times.joinToString(","))
-            .saveSkipped(remapTriggerIds(skipped, ::convert))
+        val upcoming = prefs.localTimes(LOCAL).retainSources(queue, previous)
+        val skipped = prefs.localTimes(SKIPPED_LOCAL).retainSources(skippedTriggers(context), previous)
+        prefs.edit().saveQueue(upcoming.inZone(zone), upcoming, zone).saveSkipped(skipped.inZone(zone), skipped)
+    }
+
+    private fun SharedPreferences.localTimes(key: String) = decodeLocalGroups(getString(key, "{}")!!)
+
+    private fun SharedPreferences.Editor.saveQueue(groups: Map<Long, Set<String>>, local: LocalGroups, zone: ZoneId): SharedPreferences.Editor {
+        val sources = org.json.JSONObject()
+        for ((at, ids) in groups) ids.firstOrNull()?.let { sources.put(at.toString(), it) }
+        return putString(ZONE, zone.id).putString(SOURCES, sources.toString())
+            .putString(GROUPS, encodeTriggerIds(groups)).putString(LOCAL, encodeLocalGroups(local))
+            .putString("upcoming_triggers", groups.keys.sorted().joinToString(","))
     }
     const val ACTIVE_ID = "active_alarm_id"
     const val LAST_TRIGGER = "last_trigger_at"
@@ -290,14 +293,9 @@ object AlarmControl {
      * AlarmReceiver 起前台服务播音。[upcoming] 是「接下来若干次」，响铃后 / 在通知里关掉后原生据此续排。
      * 响铃期间可只更新后续时刻，不重复注册已排好的广播。
      */
-    fun schedule(context: Context, upcoming: Map<Long, Set<String>>, arm: Boolean) {
-        val times = upcoming.keys.sorted()
-        nativePrefs(context).edit()
-            .putString(ZONE, java.time.ZoneId.systemDefault().id)
-            .putString(SOURCES, org.json.JSONObject(upcoming.mapKeys { it.key.toString() }.mapValues { it.value.first() }).toString())
-            .putString(GROUPS, encodeTriggerIds(upcoming))
-            .putString("upcoming_triggers", times.joinToString(",")).apply()
-        if (arm) armAlarmAt(context, times.first(), checkExisting = true)
+    internal fun schedule(context: Context, upcoming: Map<Long, Set<String>>, arm: Boolean, local: LocalGroups) {
+        nativePrefs(context).edit().saveQueue(upcoming, local, ZoneId.systemDefault()).apply()
+        if (arm) armAlarmAt(context, upcoming.keys.min(), checkExisting = true)
     }
 
     /** 没有启用的闹钟：撤掉所有排程和相关通知，顺带停掉正在响的。 */
@@ -314,7 +312,7 @@ object AlarmControl {
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1004))
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))
         // 闹钟被整体取消：清掉「接下来若干次」，免得续排逻辑据陈旧值误排
-        nativePrefs(context).edit().remove(SOURCES).remove(GROUPS).putString("upcoming_triggers", "").apply()
+        nativePrefs(context).edit().remove(SOURCES).remove(GROUPS).remove(LOCAL).putString("upcoming_triggers", "").apply()
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(AlarmReceiver.COUNTDOWN_NOTIFICATION_ID)
         notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
@@ -359,8 +357,9 @@ object AlarmControl {
         return (legacy.associateWith { emptySet<String>() } + saved).filterKeys { it > now }
     }
 
-    private fun SharedPreferences.Editor.saveSkipped(groups: Map<Long, Set<String>>) {
-        remove("skip_trigger_at").remove(SKIPPED).putString(SKIPPED_IDS, encodeTriggerIds(groups)).apply()
+    private fun SharedPreferences.Editor.saveSkipped(groups: Map<Long, Set<String>>, local: LocalGroups) {
+        remove("skip_trigger_at").remove(SKIPPED).putString(SKIPPED_IDS, encodeTriggerIds(groups))
+            .putString(SKIPPED_LOCAL, encodeLocalGroups(local)).apply()
     }
 
     fun groupAt(context: Context, at: Long): Set<String> =
@@ -389,11 +388,19 @@ object AlarmControl {
         }
         if (!changed) return
         if (remaining.isEmpty()) cancelRegular(context)
-        else schedule(context, remaining, arm = queue.first() != remaining.keys.first())
+        else schedule(context, remaining, queue.first() != remaining.keys.first(),
+            prefs.localTimes(LOCAL).retainSources(remaining, ZoneId.systemDefault()))
     }
 
     fun skip(context: Context, at: Long, ids: Set<String>) {
-        nativePrefs(context).edit().saveSkipped(skipGroup(skippedTriggers(context), at, ids))
+        val prefs = nativePrefs(context)
+        val groups = skippedTriggers(context)
+        val zone = prefs.getString(ZONE, null)?.let(ZoneId::of) ?: ZoneId.systemDefault()
+        var skipped = prefs.localTimes(SKIPPED_LOCAL).retainSources(groups, zone)
+        for ((local, sources) in prefs.localTimes(LOCAL).retainSources(mapOf(at to ids), zone)) {
+            skipped = skipGroup(skipped, local, sources)
+        }
+        prefs.edit().saveSkipped(skipGroup(groups, at, ids), skipped)
     }
 
     /** 有贪睡在等（通知栏或响铃页上点的都算）：这一轮响完不重排，免得把贪睡撤掉。 */
