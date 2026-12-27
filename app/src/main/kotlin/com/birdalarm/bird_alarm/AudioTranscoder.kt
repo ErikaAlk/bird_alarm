@@ -12,6 +12,16 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 
+/** 下载完成后到转码启动之前也可能出错，原始文件始终由下载任务清理。 */
+internal inline fun <T> withAudioSource(directory: File, use: (File) -> T): T {
+    val source = File.createTempFile("source-", ".mp3", directory)
+    try {
+        return use(source)
+    } finally {
+        java.nio.file.Files.deleteIfExists(source.toPath())
+    }
+}
+
 /**
  * 下载的鸟鸣转成 AAC（m4a）并放大 [gain] 倍：xeno-canto 的录音普遍偏小声，当闹钟不够响。
  * 很耗时，**必须在后台线程调**（Flutter 版曾在主线程转码，下载时整个界面卡死）。

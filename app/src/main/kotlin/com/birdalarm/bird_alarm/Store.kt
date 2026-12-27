@@ -954,26 +954,26 @@ object Store {
         val notifier = DownloadNotifier(app)
         notifier.update(title, "正在接收鸟鸣音频", -1)
         try {
-            val raw = File(app.cacheDir, safeFileName(sound.id) + ".mp3")
             var lastPercent = -1
             var lastAt = 0L
-            withContext(Dispatchers.IO) {
-                Http.download(url, raw) { done, total ->
-                    if (total <= 0) return@download
-                    val percent = (done * 100 / total).toInt()
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
-                        lastPercent = percent
-                        lastAt = now
-                        scope.launch { progress(percent / 100f) }
-                        notifier.update(title, "$percent%", percent)
+            val path = withContext(Dispatchers.IO) {
+                withAudioSource(app.cacheDir) { raw ->
+                    Http.download(url, raw) { done, total ->
+                        if (total <= 0) return@download
+                        val percent = (done * 100 / total).toInt()
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
+                            lastPercent = percent
+                            lastAt = now
+                            scope.launch { progress(percent / 100f) }
+                            notifier.update(title, "$percent%", percent)
+                        }
                     }
+                    withContext(Dispatchers.Main) { progress(null) }
+                    notifier.update(title, "正在转码为闹钟音频…", -1)
+                    prepareRecording(raw, sound.id)
                 }
             }
-            // 转码没有可读进度：进度环转圈，通知也如实写在做什么
-            progress(null)
-            notifier.update(title, "正在转码为闹钟音频…", -1)
-            val path = withContext(Dispatchers.IO) { prepareRecording(raw, sound.id) }
             val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
             if (previewing == sound.id) stopPreview()
@@ -1025,7 +1025,6 @@ object Store {
             validateAudio(target)
             return publishAudio(target, file)
         } finally {
-            source.delete()
             target.delete()
         }
     }
