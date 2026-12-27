@@ -272,7 +272,7 @@ object AlarmControl {
             saved[at] ?: setOfNotNull(sources.optStringOrNull(at.toString()))
         }
         val upcoming = prefs.localTimes(LOCAL).retainSources(queue, previous)
-        val skipped = prefs.localTimes(SKIPPED_LOCAL).retainSources(skippedTriggers(context), previous)
+        val skipped = prefs.localSkips(previous)
         prefs.edit().saveQueue(upcoming.inZone(zone), upcoming, zone).saveSkipped(skipped.inZone(zone), skipped)
     }
 
@@ -350,12 +350,18 @@ object AlarmControl {
     const val SKIPPED = "skipped_triggers"
 
     fun skippedTriggers(context: Context): Map<Long, Set<String>> {
-        val prefs = nativePrefs(context)
         val now = System.currentTimeMillis()
-        val legacy = prefs.getStringSet(SKIPPED, emptySet()).orEmpty().map { it.toLong() } + prefs.getLong("skip_trigger_at", 0L)
-        val saved = prefs.getString(SKIPPED_IDS, null)?.let(::decodeTriggerIds).orEmpty()
-        return (legacy.associateWith { emptySet<String>() } + saved).filterKeys { it > now }
+        return nativePrefs(context).savedSkips().filterKeys { it > now }
     }
+
+    private fun SharedPreferences.savedSkips(): Map<Long, Set<String>> {
+        val legacy = getStringSet(SKIPPED, emptySet()).orEmpty().map { it.toLong() } + getLong("skip_trigger_at", 0L)
+        val saved = getString(SKIPPED_IDS, null)?.let(::decodeTriggerIds).orEmpty()
+        return legacy.filter { it > 0 }.associateWith { emptySet<String>() } + saved
+    }
+
+    private fun SharedPreferences.localSkips(zone: ZoneId) =
+        localTimes(SKIPPED_LOCAL).retainSources(savedSkips(), zone).retainSkips(System.currentTimeMillis())
 
     private fun SharedPreferences.Editor.saveSkipped(groups: Map<Long, Set<String>>, local: LocalGroups) {
         remove("skip_trigger_at").remove(SKIPPED).putString(SKIPPED_IDS, encodeTriggerIds(groups))
@@ -394,13 +400,12 @@ object AlarmControl {
 
     fun skip(context: Context, at: Long, ids: Set<String>) {
         val prefs = nativePrefs(context)
-        val groups = skippedTriggers(context)
         val zone = prefs.getString(ZONE, null)?.let(ZoneId::of) ?: ZoneId.systemDefault()
-        var skipped = prefs.localTimes(SKIPPED_LOCAL).retainSources(groups, zone)
+        var skipped = prefs.localSkips(zone)
         for ((local, sources) in prefs.localTimes(LOCAL).retainSources(mapOf(at to ids), zone)) {
             skipped = skipGroup(skipped, local, sources)
         }
-        prefs.edit().saveSkipped(skipGroup(groups, at, ids), skipped)
+        prefs.edit().saveSkipped(skipped.inZone(zone), skipped)
     }
 
     /** 有贪睡在等（通知栏或响铃页上点的都算）：这一轮响完不重排，免得把贪睡撤掉。 */
