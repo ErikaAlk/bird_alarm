@@ -147,6 +147,20 @@ class ScheduleTest {
     }
 
     @Test
+    fun `在东京已过时的上海闹钟切回后仍跳过且在全部时区过期后清理`() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        val time = LocalDate.of(2026, 12, 28).atTime(8, 0)
+        val now = time.minusMinutes(5).epochMillis(shanghai)
+        val saved = mapOf(time to setOf("morning"))
+        val east = saved.inZone(tokyo)
+        assertTrue(east.keys.single() < now)
+        val retained = saved.retainSources(east, tokyo).retainSkips(now)
+        assertEquals(saved.inZone(shanghai), retained.inZone(shanghai))
+        assertTrue(retained.retainSkips(time.epochMillis(java.time.ZoneOffset.MIN)).isEmpty())
+    }
+
+    @Test
     fun `跳时当天跳过后切换到固定时区仍分别跳过两只闹钟`() {
         val berlin = ZoneId.of("Europe/Berlin")
         val fixed = ZoneId.of("+01:00")
