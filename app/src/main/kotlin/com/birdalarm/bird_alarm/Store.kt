@@ -792,6 +792,7 @@ object Store {
     fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
         if (replacingId != null && replacingId in downloads) return@launch
         if (replacingId != null) downloads = downloads + (replacingId to null)
+        var failure = "无法读取所选文件，请重新选择"
         try {
             val previous = replacingId?.let { id ->
                 checkNotNull(library.firstOrNull { it.id == id && id.startsWith("local-") && it.localPath != null }) {
@@ -811,6 +812,10 @@ object Store {
                     if (previous != null) {
                         check(!readableRecording(checkNotNull(previous.localPath))) { "原录音已恢复，可以直接试听" }
                     }
+                    check(pending.length() > 0L) { "所选文件为空，请选择有内容的录音" }
+                    failure = "录音不完整或格式不受支持，请选择可播放的音频"
+                    validateAudio(pending)
+                    failure = "无法保存录音，请检查设备存储空间"
                     publishAudio(pending, file)
                 } finally {
                     pending.delete()
@@ -824,7 +829,7 @@ object Store {
             }
             toast("已导入“${sound.cnName}”")
         } catch (e: Exception) {
-            toast("导入失败：${e.userMessage()}")
+            toast("导入失败：${e.audioMessage(failure)}")
         } finally {
             if (replacingId != null) downloads = downloads - replacingId
         }
@@ -982,7 +987,16 @@ object Store {
         }
     }
 
-    private fun publishAudio(source: File, destination: File): String {
+    private fun Throwable.audioMessage(failure: String): String = when {
+        generateSequence(this) { it.cause }.any {
+            it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
+        } -> "设备存储空间不足，请清理后重试"
+        this is SecurityException -> "没有读取权限，请重新选择文件"
+        this is IOException || this is IllegalArgumentException -> failure
+        else -> userMessage()
+    }
+
+    private fun validateAudio(source: File) {
         val probe = MediaPlayer()
         try {
             probe.setDataSource(source.path)
@@ -992,6 +1006,9 @@ object Store {
         } finally {
             probe.release()
         }
+    }
+
+    private fun publishAudio(source: File, destination: File): String {
         java.nio.file.Files.move(source.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
         return destination.path
     }
@@ -1005,6 +1022,7 @@ object Store {
             val destination = File(directory, "$name.m4a")
             // 原路径可能被目录或无法读取的旧文件占用。保留它，校验新录音后再切换音库记录。
             val file = if (destination.exists()) File(directory, "$name-${java.util.UUID.randomUUID()}.m4a") else destination
+            validateAudio(target)
             return publishAudio(target, file)
         } finally {
             source.delete()
