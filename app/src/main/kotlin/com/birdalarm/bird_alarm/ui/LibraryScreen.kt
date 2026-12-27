@@ -101,7 +101,10 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
         // 搜索框放最上面。不输入就什么都不列（见 Store.filterNames）
         item(key = "search") {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
-                CoTextField(query, { query = it }, label = "搜索鸟种", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+                CoTextField(query, {
+                    if (it.trim() != term) Store.stopSearchPreview()
+                    query = it
+                }, label = "搜索鸟种", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
             }
         }
         if (query.isNotBlank()) {
@@ -151,7 +154,7 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
     val sound = Store.soundFor(bird)
     val key = "species-${bird.sci}"
     val downloading = isDownloading(key)
-    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound) else Store.downloadSpecies(bird) }, enabled = !downloading) {
+    CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird) }, enabled = !downloading) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
             RowText(metaText(listOf(bird.en, bird.sci)))

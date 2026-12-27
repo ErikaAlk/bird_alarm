@@ -137,6 +137,7 @@ object Store {
         get() = prefs.getString(KEY_LIGHT_TOLD, null).orEmpty().split(",").mapNotNull { it.toLongOrNull() }
         set(value) = prefs.edit().putString(KEY_LIGHT_TOLD, value.joinToString(",")).apply()
     private var preview: MediaPlayer? = null
+    private var previewFromSearch = false
 
     fun needsLightSync(context: Context): Boolean {
         val saved = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
@@ -908,7 +909,7 @@ object Store {
 
     // ─────────────────────────── 试听 ───────────────────────────
 
-    fun togglePreview(sound: BirdSound) {
+    fun togglePreview(sound: BirdSound, fromSearch: Boolean = false) {
         if (ringingAsset != null) return
         if (previewing == sound.id) {
             stopPreview()
@@ -937,6 +938,7 @@ object Store {
                 true
             }
             preview = player
+            previewFromSearch = fromSearch
             previewing = sound.id
             player.prepareAsync()
         } catch (_: Exception) {
@@ -945,9 +947,14 @@ object Store {
         }
     }
 
+    fun stopSearchPreview() {
+        if (previewFromSearch) stopPreview()
+    }
+
     fun stopPreview() {
         preview?.release()
         preview = null
+        previewFromSearch = false
         previewing = null
     }
 
