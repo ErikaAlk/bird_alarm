@@ -173,11 +173,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
             validate = LightProtocol::bindIdError,
             onSave = { v -> Store.setLightBindId(LightProtocol.normalizeBindId(v).orEmpty()) }, onDismiss = { sheet = null },
         )
-        SettingsSheet.ApiKey -> TextSheet(
-            title = "xeno-canto API Key", initial = s.xenoApiKey, label = "API Key", secret = true,
-            footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
-            onSave = Store::setApiKey, onDismiss = { sheet = null },
-        )
+        SettingsSheet.ApiKey -> ApiKeySheet { sheet = null }
         null -> Unit
     }
 }
@@ -193,7 +189,16 @@ private fun MenuRow(title: String, position: CoCardPosition, value: String, item
     }
 }
 
-/** 单个文本输入的面板：顶栏“取消 / 保存”，校验失败写在输入框下面（面板是独立窗口，页面上的提示会被它挡住）。 */
+@Composable
+internal fun ApiKeySheet(onDismiss: () -> Unit) {
+    TextSheet(
+        title = "xeno-canto API Key", initial = Store.settings.xenoApiKey, label = "API Key", secret = true,
+        footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
+        onSave = Store::setApiKey, onDismiss = onDismiss,
+    )
+}
+
+/** 面板是独立窗口，校验失败时在输入框下面显示提示。 */
 @Composable
 private fun TextSheet(
     title: String,

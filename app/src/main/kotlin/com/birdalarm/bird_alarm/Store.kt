@@ -868,9 +868,9 @@ object Store {
 
     private fun soundsDir() = File(app.filesDir, "bird_sounds").apply { mkdirs() }
 
-    private fun xenoUrl(query: String, perPage: Int): String {
-        val key = settings.xenoApiKey.takeIf { it.isNotEmpty() }?.let { "&key=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-        return "https://xeno-canto.org/api/3/recordings?query=${URLEncoder.encode(query, "UTF-8")}&per_page=$perPage$key"
+    private fun xenoUrl(query: String, perPage: Int): String? {
+        val key = settings.xenoApiKey.trim().takeIf { it.isNotEmpty() } ?: return null
+        return "https://xeno-canto.org/api/3/recordings?query=${URLEncoder.encode(query, "UTF-8")}&per_page=$perPage&key=${URLEncoder.encode(key, "UTF-8")}"
     }
 
     /** xeno-canto 的 v3 接口要 Key：401 / 403 时直接说去哪儿补救。 */
@@ -908,12 +908,12 @@ object Store {
         }
     }
 
-    fun searchXeno() {
+    fun searchXeno(onMissingKey: () -> Unit) {
         val query = xenoQuery.trim()
         if (query.isEmpty() || searching) return
+        val url = xenoUrl(query, 12) ?: return onMissingKey()
         stopPreview()
         xenoResults = emptyList()
-        val url = xenoUrl(query, 12)
         val request = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 ensureNames()
@@ -937,15 +937,16 @@ object Store {
     }
 
     /** 按鸟种下载：先在 xeno-canto 找一条质量 C 以上的录音，再下载。进度挂在 species-学名 上，名录和每日一鸟都看得到。 */
-    fun downloadSpecies(bird: BirdName) {
+    fun downloadSpecies(bird: BirdName, onMissingKey: () -> Unit) {
         val parts = bird.sci.split(Regex("\\s+"))
         if (parts.size < 2) return
         val aliasId = "species-${bird.sci}"
         if (aliasId in downloads) return
+        val url = xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 20) ?: return onMissingKey()
         downloads = downloads + (aliasId to null)
         scope.launch {
             try {
-                val found = withContext(Dispatchers.IO) { parseXeno(Http.get(xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 20))) }
+                val found = withContext(Dispatchers.IO) { parseXeno(Http.get(url)) }
                 val recording = found.firstOrNull() ?: throw IllegalStateException("xeno-canto 上没有这种鸟的录音")
                 downloadNow(recording.copy(cnName = bird.display, enName = bird.en, sciName = bird.sci), aliasId)
             } catch (e: Exception) {
