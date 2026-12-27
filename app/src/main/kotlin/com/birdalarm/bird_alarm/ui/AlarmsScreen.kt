@@ -34,9 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
@@ -251,12 +256,26 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
             if (Store.settings.lightSync) {
                 Spacer(Modifier.height(L.groupTop))
                 CoCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
                         RowTitle("光闹钟提前亮起", Modifier.weight(1f))
                         RowText(metaText(listOf("$lead 分钟")))
                     }
                     Spacer(Modifier.height(L.paddingV))
-                    CoSeekBar(lead / 30f, { lead = Math.round(it * 30) }, steps = 30)
+                    CoSeekBar(
+                        lead / 30f, { lead = Math.round(it * 30) },
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = "光闹钟提前亮起"
+                            stateDescription = "$lead 分钟"
+                            progressBarRangeInfo = ProgressBarRangeInfo(lead.toFloat(), 0f..30f, 29)
+                            setProgress { value ->
+                                val minutes = Math.round(value).coerceIn(0, 30)
+                                if (minutes == lead) return@setProgress false
+                                lead = minutes
+                                true
+                            }
+                        },
+                        steps = 30,
+                    )
                 }
             }
             Spacer(Modifier.height(L.groupTop))
