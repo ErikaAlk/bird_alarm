@@ -6,6 +6,29 @@ import org.junit.Test
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
     @Test
+    fun `备份前已经缺失的录音保留条目且仍检查其他录音的完整性`() {
+        val root = java.io.File("build/recording-backup-test").apply { mkdirs() }
+        val source = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")
+        val file = source.copyTo(java.io.File(root, "files/bird_sounds/recording.m4a"), overwrite = true)
+        val present = BirdSound("local-a", "大杜鹃", "", "", "本地", localPath = "/data/user/10/app/files/bird_sounds/recording.m4a")
+        val missing = present.copy(id = "local-b", localPath = "/data/user/10/app/app_flutter/bird_sounds/missing.m4a")
+        val sounds = listOf(present, missing)
+        val info = org.json.JSONObject(recordingBackupInfo(sounds, root).toString())
+        val restored = restoreRecordings(sounds, root, info).map { it.checkLocalFile() }
+        assertEquals(file.absolutePath, restored.first().localPath)
+        assertEquals(false, restored.first().localMissing)
+        assertEquals(true, restored.last().localMissing)
+        assertEquals(missing.id, restored.last().id)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            restoreRecordings(sounds, root, org.json.JSONObject())
+        }
+        check(file.delete())
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            restoreRecordings(sounds, root, info)
+        }
+    }
+
+    @Test
     fun `新进程清理遗留录音且同进程的其他任务不受影响`() {
         val cache = java.io.File("build/audio-work-test").apply { mkdirs() }
         val recording = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")

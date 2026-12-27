@@ -5,8 +5,26 @@ import android.content.Context
 import android.os.UserManager
 import click.erikaalk.backup.BackupHooks
 import click.erikaalk.backup.CloudBackup
-import java.io.File
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+internal object BirdBackupHooks : BackupHooks {
+    override fun includePreference(name: String, key: String) =
+        name != "bird_alarm_native" && key != Store.KEY_UNLINK && key != Store.KEY_UNLINK_RETRY && key != Store.KEY_DIRECT
+
+    override fun exportSecrets(context: Context): JSONObject {
+        val raw = context.getSharedPreferences("bird_alarm_app", Context.MODE_PRIVATE)
+            .getString("bird_alarm_library", null) ?: return JSONObject()
+        return recordingBackupInfo(BirdSound.listFromJson(raw), context.dataDir)
+    }
+
+    override fun importSecrets(context: Context, secrets: JSONObject) {
+        val prefs = context.getSharedPreferences("bird_alarm_app", Context.MODE_PRIVATE)
+        val raw = prefs.getString("bird_alarm_library", null) ?: return
+        val sounds = restoreRecordings(BirdSound.listFromJson(raw), context.dataDir, secrets)
+        check(prefs.edit().putString("bird_alarm_library", BirdSound.listToJson(sounds)).commit())
+    }
+}
 
 class BirdApplication : Application() {
     private var installed = false
@@ -18,29 +36,7 @@ class BirdApplication : Application() {
     }
 
     private fun installBackup(context: Context) {
-        CloudBackup.install(context, object : BackupHooks {
-            override fun includePreference(name: String, key: String) =
-                name != "bird_alarm_native" && key != Store.KEY_UNLINK && key != Store.KEY_UNLINK_RETRY && key != Store.KEY_DIRECT
-
-            override fun afterFilesRestored(context: Context) {
-                val prefs = context.getSharedPreferences("bird_alarm_app", MODE_PRIVATE)
-                val raw = prefs.getString("bird_alarm_library", null)
-                if (raw != null) {
-                    val sounds = BirdSound.listFromJson(raw).map { sound ->
-                        val path = sound.localPath
-                        if (path == null) sound else {
-                            val root = if (path.contains("/app_flutter/")) "app_flutter" else "files"
-                            val relative = path.substringAfter("/$root/", "")
-                            require(relative.isNotEmpty() && relative.split('/').none { it == ".." }) { "鸟鸣文件路径不受支持" }
-                            val file = File(context.dataDir, "$root/$relative")
-                            check(file.isFile) { "备份中的鸟鸣文件不完整" }
-                            sound.copy(localPath = file.absolutePath)
-                        }
-                    }
-                    check(prefs.edit().putString("bird_alarm_library", BirdSound.listToJson(sounds)).commit())
-                }
-            }
-        })
+        CloudBackup.install(context, BirdBackupHooks)
         installed = true
     }
 

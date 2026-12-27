@@ -61,6 +61,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     下载进度通知由系统在最后一次更新一分钟后清除。接收和转码期间由当前任务定期续期，普通进程冷启动只清理本应用下载渠道遗留的常驻进度通知。
     应用进程共用一个 `AudioWorkspace`，仅在首次音频任务开始前清理 `cacheDir/audio-work` 内遗留的普通文件。正式音库和其他缓存独立保存。
     回到前台时，`Store.refreshRecordings` 在后台按响铃抽取条件检查本地文件。`BirdSound.localMissing` 仅保存在内存中。搜索结果允许重新下载失效的录音，新文件通过校验后再替换音库记录。
+    `RecordingBackup.kt` 通过备份 SDK 的 `exportSecrets` 和 `importSecrets` 在加密清单中保存备份前已缺失录音的 ID 与相对路径。恢复时两者都匹配才允许文件缺失。
   - 引擎状态都在 prefs `bird_alarm_native`，**一律经 `nativePrefs(context)` 取**（`AlarmShared.kt`），别再直接 `getSharedPreferences(PREFS_NAME)`：
     它在设备加密存储（`/data/user_de/0/<包名>/shared_prefs/`），2.0.2 及以前在凭据加密存储，解锁后第一次用到时 `moveSharedPreferencesFrom` 整份搬过来，
     搬完记 `moved_to_device_storage`，只搬一次（覆盖安装时 `MY_PACKAGE_REPLACED` 就会触发）。键：`ringing_asset`、`launch_alarm`、`upcoming_triggers`、`sound_pool`、`sound_names`、`skip_trigger_at`、`snooze_until`、`fade_in_seconds`。
