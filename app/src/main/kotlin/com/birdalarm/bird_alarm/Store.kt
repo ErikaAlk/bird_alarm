@@ -347,7 +347,7 @@ object Store {
     /** 只等闹钟排好，光闹钟在后面推。 */
     suspend fun syncAfterRestore() {
         syncNow()
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     suspend fun refreshRegularQueue(clockChanged: Boolean) {
@@ -724,6 +724,12 @@ object Store {
         lastDirect = null
     }
 
+    // 先在系统登记复查。首次联网或蓝牙连接期间进程退出，仍能继续同步。
+    private fun syncLightSettings() {
+        if (needsLightSync(app)) LightSync.schedule(app, nextLightCheck(app))
+        scope.launch { pushLight() }
+    }
+
     fun setLightSync(enabled: Boolean) {
         invalidateLight()
         settings = settings.copy(lightSync = enabled)
@@ -731,7 +737,7 @@ object Store {
         val pending = if (!enabled && lightEndpoint(url) != null) pendingUnlinks + url else pendingUnlinks - url
         prefs.edit().putBoolean(KEY_LIGHT, enabled).saveUnlinks(pending)
         if (!enabled) lightStatus = LightStatus("")
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     fun setWebhook(url: String) {
@@ -744,7 +750,7 @@ object Store {
         invalidateLight()
         prefs.edit().putString(KEY_WEBHOOK, endpoint)
             .saveUnlinks(if (settings.lightSync) pending - endpoint else pending)
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     // HA 只下发未来 24 小时的日出。手机直连写入的星期计划会持续重复，需独立核对。
@@ -760,7 +766,7 @@ object Store {
         invalidateLight()
         settings = settings.copy(lightBindId = bindId)
         prefs.edit().putString(KEY_BIND_ID, bindId).apply()
-        scope.launch { pushLight() }
+        syncLightSettings()
     }
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────
