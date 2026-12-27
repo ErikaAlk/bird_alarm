@@ -86,12 +86,26 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
     val now by rememberMinuteClock()
     // 按响铃时间排；时间相同按 id（创建先后）
     val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
+    val switchLabels = remember(alarms) {
+        buildMap {
+            alarms.groupBy { alarm ->
+                val times = if (alarm.rule == RepeatRule.ClassSchedule) {
+                    "早八 ${alarm.time.hhmm()}，无早八 ${alarm.noEarlyTime.hhmm()}"
+                } else alarm.time.hhmm()
+                "$times，${repeatText(alarm)}，${alarm.label}闹钟"
+            }.forEach { (label, group) ->
+                group.forEachIndexed { index, alarm ->
+                    put(alarm.id, if (group.size == 1) label else "$label，第 ${index + 1} 个")
+                }
+            }
+        }
+    }
     val status = remember(now, Store.alarms, Store.calendarVersion) { Store.nextRingStatus() }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") { StatusLine(status) }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         items(alarms, key = { it.id }) { alarm ->
-            AlarmCard(alarm, onEdit)
+            AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit)
             Spacer(Modifier.height(AlarmCardGap))
         }
     }
@@ -102,7 +116,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
  * 删除走**长按**弹出菜单或编辑面板里的删除，**别做成左滑**：整页要留给左右滑动切页，左滑删除会抢手势。
  */
 @Composable
-private fun AlarmCard(alarm: BirdAlarm, onEdit: (BirdAlarm) -> Unit) {
+private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val meta = buildList {
         add(repeatText(alarm))
@@ -121,7 +135,7 @@ private fun AlarmCard(alarm: BirdAlarm, onEdit: (BirdAlarm) -> Unit) {
             }
             Spacer(Modifier.size(L.switchGap))
             CoSwitch(alarm.enabled, { Store.setEnabled(alarm.id, it) }, Modifier.semantics {
-                contentDescription = "${alarm.time.hhmm()} ${alarm.label} 闹钟"
+                contentDescription = switchLabel
                 onClick(if (alarm.enabled) "关闭闹钟" else "启用闹钟") {
                     Store.setEnabled(alarm.id, !alarm.enabled)
                     true
