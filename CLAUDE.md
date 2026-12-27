@@ -109,6 +109,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   并且原生还在响（`ringing_asset` 非空）就不释放。
 - 响铃开始时，页面（连同编辑面板、弹出菜单这些独立窗口）先拿出组合，否则会压在响铃页上面点不到。响铃中返回键不退出。
 - 正式闹钟到点后 60 秒内，若广播尚未送达，保留有效的原来源和已登记广播，重算后续时刻。等待读取课表期间若已开始响铃，用户编辑仍须更新后续正式队列。空队列只调用 `cancelRegular()`。
+  闹钟编辑通过 `alarmEditLock` 串行提交，和音库共用 `recordWriteLock` 在后台确认写入，成功后才更改闹钟列表、贪睡和引擎排程。编辑锁不等待读课表、网络或蓝牙。
   一轮结束后重排，有贪睡在等的那一轮不重排。贪睡由 `AlarmSoundService.snooze()` 记下 `snooze_until`，
   通知栏和响铃页上的贪睡都算；**它必须在 `NativeAlarmPlayer.stop()` 之前写**：`stop()` 清 `ringing_asset` 时，同在主线程的监听会被同步回调。
   撤贪睡一律走 `cancelSnooze()`（撤 1005 + 清 `snooze_until`）：只撤闹钟不清记录，界面会以为贪睡还在、下一轮响完跳过重排（例：贪睡中另一只闹钟响了又被关掉）。

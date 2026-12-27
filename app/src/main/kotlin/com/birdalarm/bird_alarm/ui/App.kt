@@ -115,10 +115,11 @@ fun BirdAlarmApp() {
                     existing = Store.alarms.firstOrNull { it.id == id },
                     onDismiss = { editing = null },
                     onSaved = { alarm ->
-                        Store.saveAlarm(alarm)
-                        if (alarm.enabled && alarm.rule == RepeatRule.ClassSchedule && activity != null) {
+                        val saved = Store.saveAlarm(alarm)
+                        if (saved && alarm.enabled && alarm.rule == RepeatRule.ClassSchedule && activity != null) {
                             Permissions.requestSchedule(activity)
                         }
+                        saved
                     },
                 )
             }

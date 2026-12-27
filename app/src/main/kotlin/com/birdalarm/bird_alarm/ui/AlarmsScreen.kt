@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +84,7 @@ import com.birdalarm.bird_alarm.repeatText
 import com.birdalarm.bird_alarm.weekdayShort
 import com.birdalarm.bird_alarm.weekdaysText
 import java.time.LocalTime
+import kotlinx.coroutines.launch
 
 private val L = CoTokens.List
 
@@ -112,6 +114,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
         }
     }
     val activity = LocalActivity.current ?: return
+    val scope = rememberCoroutineScope()
     var canSchedule by remember(activity) { mutableStateOf(Permissions.canSchedule(activity)) }
     LifecycleResumeEffect(activity) {
         canSchedule = Permissions.canSchedule(activity)
@@ -148,8 +151,10 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
         }
         items(alarms, key = { it.id }) { alarm ->
             AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit) { enabled ->
-                Store.setEnabled(alarm.id, enabled)
-                if (enabled && alarm.rule == RepeatRule.ClassSchedule) Permissions.requestSchedule(activity)
+                scope.launch {
+                    if (!Store.setEnabled(alarm.id, enabled)) Store.toast(Store.ALARM_WRITE_ERROR)
+                    else if (enabled && alarm.rule == RepeatRule.ClassSchedule) Permissions.requestSchedule(activity)
+                }
             }
             Spacer(Modifier.height(AlarmCardGap))
         }
@@ -189,7 +194,11 @@ private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm)
         }
         // 锚点放在卡片内侧右下：锚在整张卡上时菜单会贴到屏幕边缘外
         Box(Modifier.align(Alignment.BottomEnd).padding(end = L.cardMarginH + L.paddingH)) {
-            CoPopupMenu(menu, { menu = false }, listOf(CoMenuItem("删除") { Store.deleteAlarm(alarm.id) }))
+            CoPopupMenu(menu, { menu = false }, listOf(CoMenuItem("删除") {
+                Store.scope.launch {
+                    if (!Store.deleteAlarm(alarm.id)) Store.toast(Store.ALARM_WRITE_ERROR)
+                }
+            }))
         }
     }
 }
@@ -199,7 +208,7 @@ private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm)
  * 闹钟是随手能重建的对象，删除不再确认（DESIGN §11.4）。
  */
 @Composable
-fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (BirdAlarm) -> Unit) {
+fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspend (BirdAlarm) -> Boolean) {
     val start = existing?.time ?: LocalTime.now().withSecond(0).withNano(0)
     var hour by rememberSaveable { mutableIntStateOf(start.hour) }
     var minute by rememberSaveable { mutableIntStateOf(start.minute) }
@@ -216,13 +225,19 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
         val close = LocalCoBottomSheetClose.current
         // 退场动画结束前，按钮仍可能收到第二次点击。
         var closing by remember { mutableStateOf(false) }
-        fun finish(action: () -> Unit) {
+        var failed by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        fun finish(action: suspend () -> Boolean) {
             if (closing) return
             closing = true
-            action()
-            close()
+            scope.launch {
+                if (action()) close() else {
+                    failed = true
+                    closing = false
+                }
+            }
         }
-        fun save() = onSaved(
+        suspend fun save() = onSaved(
             BirdAlarm(
                 id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
                 time = time(),
@@ -236,9 +251,10 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
         )
         CoPanelTitleBar(
             if (existing == null) "新建闹钟" else "编辑闹钟",
-            dismiss = CoBarAction("取消", onClick = { finish {} }, text = "取消", enabled = !closing),
+            dismiss = CoBarAction("取消", onClick = { finish { true } }, text = "取消", enabled = !closing),
             confirm = CoBarAction("完成", text = "完成", onClick = { finish(::save) }, enabled = !closing),
         )
+        if (failed) Footer(Store.ALARM_WRITE_ERROR)
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = L.listBottomPadding)) {
             // 课表闹钟分别设置有早八和无早八的时间。
             if (rule == RepeatRule.ClassSchedule) {

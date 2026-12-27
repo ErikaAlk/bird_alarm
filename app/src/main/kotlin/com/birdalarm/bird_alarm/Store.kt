@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -97,6 +98,8 @@ object Store {
     val scope = MainScope()
     val snackbar = CoSnackBarState()
     private val syncLock = Mutex()
+    private val alarmEditLock = Mutex()
+    private val recordWriteLock = Mutex()
     // 同一个启动过程可能触发补排、首次同步和回到前台，避免反复启动刚崩溃的课表进程。
     private var cadenceRetryAt = 0L
     var scheduleUnavailable by mutableStateOf(false)
@@ -298,28 +301,44 @@ object Store {
 
     // ─────────────────────────── 闹钟 ───────────────────────────
 
-    fun saveAlarm(alarm: BirdAlarm) {
-        check(!alarmsReadOnly)
-        val previous = alarms.find { it.id == alarm.id }
-        alarms = if (previous != null) alarms.map { if (it.id == alarm.id) alarm else it } else alarms + alarm
-        persistAlarms(previous)
+    internal const val ALARM_WRITE_ERROR = "无法保存闹钟，原设置未变，请检查设备存储空间"
+
+    private suspend fun writeRecords(key: String, encode: () -> String): Boolean = withContext(Dispatchers.IO) {
+        recordWriteLock.withLock {
+            val previous = prefs.getString(key, null)
+            if (prefs.edit().putString(key, encode()).commit()) return@withLock true
+            // commit 失败也会改变进程内的偏好值，其他设置随后写入时会一并保存。
+            prefs.edit().putString(key, previous).apply()
+            false
+        }
     }
 
-    fun setEnabled(id: String, enabled: Boolean) {
-        check(!alarmsReadOnly)
-        val previous = alarms.find { it.id == id }
-        alarms = alarms.map { if (it.id == id) it.copy(enabled = enabled) else it }
-        persistAlarms(previous)
+    suspend fun saveAlarm(alarm: BirdAlarm) = changeAlarm(alarm.id) { alarm }
+
+    suspend fun setEnabled(id: String, enabled: Boolean) = changeAlarm(id) { it?.copy(enabled = enabled) }
+
+    suspend fun deleteAlarm(id: String) = changeAlarm(id) { null }
+
+    // 离开编辑页时也要完成已提交的写入与排程变更。课表、网络请求不占用编辑锁。
+    private suspend fun changeAlarm(id: String, edit: (BirdAlarm?) -> BirdAlarm?): Boolean = withContext(NonCancellable) {
+        alarmEditLock.withLock {
+            check(!alarmsReadOnly)
+            val previous = alarms.find { it.id == id }
+            val current = edit(previous)
+            if (previous == current) return@withLock true
+            val next = when {
+                current == null -> alarms.filterNot { it.id == id }
+                previous == null -> alarms + current
+                else -> alarms.map { if (it.id == id) current else it }
+            }
+            if (!writeRecords(KEY_ALARMS) { BirdAlarm.listToJson(next) }) return@withLock false
+            alarms = next
+            applyAlarmChange(previous)
+            true
+        }
     }
 
-    fun deleteAlarm(id: String) {
-        check(!alarmsReadOnly)
-        val previous = alarms.find { it.id == id }
-        alarms = alarms.filterNot { it.id == id }
-        persistAlarms(previous)
-    }
-
-    private fun persistAlarms(previous: BirdAlarm?) {
+    private fun applyAlarmChange(previous: BirdAlarm?) {
         lightRevision++
         val engine = nativePrefs(app)
         val source = engine.getString(AlarmControl.ACTIVE_ID, null)
@@ -327,7 +346,6 @@ object Store {
         if (source != null && engine.contains(AlarmSoundService.SNOOZE_UNTIL) && alarms.none { it.id == source && it.enabled }) {
             cancelSnooze(app)
         }
-        prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(alarms)).apply()
         // 课表读取期间也可能收到响铃广播。立即移除用户刚取消的时刻，保留其他闹钟的原排程。
         if (previous?.enabled == true) {
             AlarmControl.removeCancelledTimes(app, previous, alarms.find { it.id == previous.id })
@@ -854,16 +872,10 @@ object Store {
         check(!libraryReadOnly)
         val next = change(library)
         if (next === library) return@withLock true
-        val saved = withContext(Dispatchers.IO) {
-            val previous = prefs.getString(KEY_LIBRARY, null)
-            val raw = BirdSound.listToJson(next.filterNot { it.builtIn })
-            if (prefs.edit().putString(KEY_LIBRARY, raw).commit()) return@withContext true
-            // commit 失败也会改变进程内的偏好值，其他设置随后写入时会一并保存。
-            prefs.edit().putString(KEY_LIBRARY, previous).apply()
-            newFile?.let { java.nio.file.Files.deleteIfExists(it.toPath()) }
-            false
+        if (!writeRecords(KEY_LIBRARY) { BirdSound.listToJson(next.filterNot { it.builtIn }) }) {
+            if (newFile != null) withContext(Dispatchers.IO) { java.nio.file.Files.deleteIfExists(newFile.toPath()) }
+            return@withLock false
         }
-        if (!saved) return@withLock false
         library = next
         updateSoundPool()
         true
