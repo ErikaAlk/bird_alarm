@@ -176,7 +176,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
 
 @Composable
 private fun isDownloading(id: String): Boolean =
-    remember(id) { derivedStateOf { id in Store.downloads } }.value
+    remember(id) { derivedStateOf { Store.isDownloading(id) } }.value
 
 @Composable
 private fun DownloadState(id: String) {
