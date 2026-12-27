@@ -169,12 +169,12 @@ object Store {
     fun nextLightCheck(context: Context): Duration =
         unlinkDelay(context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)) ?: LIGHT_RECHECK
 
-    private fun pendingDirect(saved: SharedPreferences): String? {
+    private fun pendingDirect(saved: SharedPreferences, plan: LightPlan? = null): String? {
         val record = saved.getString(KEY_DIRECT, null) ?: return null
         return pendingDirectEndpoint(
             saved.getBoolean(KEY_LIGHT, false), saved.getString(KEY_WEBHOOK, null).orEmpty(),
             saved.getString(KEY_BIND_ID, null).orEmpty(), saved.validUnlinks(),
-            JSONObject(record).getString("device"),
+            JSONObject(record).getString("device"), plan,
         )
     }
 
@@ -504,18 +504,22 @@ object Store {
         null
     }
 
-    private suspend fun unlinkPrevious(background: Boolean) {
+    private suspend fun unlinkEndpoint(old: String, plan: LightPlan? = null): Boolean {
         val stop = JSONObject().put("linked", false).put("times", JSONArray()).toString()
+        if (postLight(old, stop) != 200) return false
+        val editor = prefs.edit().putStringSet(KEY_UNLINK, pendingUnlinks - old)
+        if (pendingDirect(prefs, plan) == old) editor.remove(KEY_DIRECT)
+        editor.apply()
+        lastLightPush = null
+        return true
+    }
+
+    private suspend fun unlinkPrevious(background: Boolean) {
         val expired = prefs.getLong(KEY_UNLINK_RETRY, 0L) <= System.currentTimeMillis()
         for (old in pendingUnlinks.toList()) {
             if (background && expired && old != pendingDirect(prefs)) continue
             if (old !in pendingUnlinks || old == settings.lightWebhook && settings.lightSync) continue
-            if (postLight(old, stop) == 200) {
-                val editor = prefs.edit().putStringSet(KEY_UNLINK, pendingUnlinks - old)
-                if (pendingDirect(prefs) == old) editor.remove(KEY_DIRECT)
-                editor.apply()
-                lastLightPush = null
-            } else if (!background) {
+            if (!unlinkEndpoint(old) && !background) {
                 toast("未能通知原来的 HA 停止联动，旧计划可能仍会亮灯")
             }
         }
@@ -599,7 +603,7 @@ object Store {
         }
     }
 
-    private fun savedDirect(endpoint: String = settings.lightWebhook): LightPlan.On? {
+    private fun savedDirect(endpoint: String): LightPlan.On? {
         val saved = JSONObject(prefs.getString(KEY_DIRECT, null) ?: return null)
         if (saved.getString("device") != directDeviceKey(settings.lightBindId, endpoint)) return null
         return LightPlan.On(LocalDateTime.parse(saved.getString("next")), saved.getInt("days"))
@@ -668,13 +672,36 @@ object Store {
         // 定时复查一定连上灯核对：HA 可能短暂上线过，用旧的时刻改了灯
         if (!force && lastDirect == bindId to plan) return recheck()
         lastDirect = null
-        val previous = savedDirect()
+        val endpoint = settings.lightWebhook
+        val original = if (plan == LightPlan.Off) pendingDirect(prefs, plan) else null
+        val previous = savedDirect(original ?: endpoint)
         if (plan == LightPlan.Off && previous == null) {
             lightStatus = LightStatus("$hhmm $reason。暂无本机写入的日出计划")
             return recheck()
         }
+        if (original != null && original != endpoint) {
+            val old = URI(original)
+            if (Http.transportError(old) != null || Http.transportError(URI(endpoint)) != null) {
+                lightStatus = LightStatus("$hhmm 无法确认新旧 HA 是否离线，已保留日出计划")
+                return LIGHT_RETRY
+            }
+            val online = withContext(Dispatchers.IO) { haOnline(old) }
+            if (revision != lightRevision) return LIGHT_RETRY
+            if (online) {
+                // 超过普通取消期限后，后台只重试这盏灯仍需撤销的直连计划。
+                if (force && prefs.getLong(KEY_UNLINK_RETRY, 0L) <= millis) {
+                    val cancelled = unlinkEndpoint(original, plan)
+                    if (revision != lightRevision) return LIGHT_RETRY
+                    if (cancelled) {
+                        lightStatus = LightStatus("$hhmm 原 HA 已确认取消联动")
+                        return recheck()
+                    }
+                }
+                lightStatus = LightStatus("$hhmm 原 HA 在线，等待确认取消日出计划")
+                return LIGHT_RETRY
+            }
+        }
         lightStatus = LightStatus("$reason。正在用蓝牙设置光闹钟…")
-        val endpoint = settings.lightWebhook
         try {
             val changed = writeLightPlan(app, bindId, plan, previous.takeIf { plan == LightPlan.Off }) {
                 val current = LocalDateTime.now()
