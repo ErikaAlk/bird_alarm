@@ -92,7 +92,13 @@ fun alarmBroadcastPendingIntent(context: Context, requestCode: Int, at: Long = 0
 // 在 triggerAt 排贪睡(1005)，并显示带有“结束贪睡”操作的独立通知。
 // snooze_until 由调用方先写好。响铃时点贪睡（AlarmSoundService.snooze）和开机补排（BootReceiver）共用。
 fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false) {
-    if (!Permissions.canSchedule(context)) return
+    if (!Permissions.canSchedule(context)) {
+        AlarmReceiver.showCountdownNotification(
+            context, triggerAt, "贪睡需要精确闹钟权限", "请在贪睡结束前开启权限，才能再次响铃",
+            snooze = true, blocked = true,
+        )
+        return
+    }
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val show = alarmShowIntent(context, 1018)
     val registered = if (checkExisting) alarmManager.nextAlarmClock else null
@@ -198,7 +204,10 @@ fun showGuardNotification(context: Context) {
 // 在 triggerAtMillis 排一个完整闹钟：精确闹钟(setAlarmClock + setExactAndAllowWhileIdle) +
 // 响铃前倒计时 + 已守护通知。App 排程（Store.sync） 与 AlarmReceiver(关闭倒计时后续排下一次) 共用。
 fun armAlarmAt(context: Context, triggerAtMillis: Long, checkExisting: Boolean = false) {
-    if (!Permissions.canSchedule(context)) return
+    if (!Permissions.canSchedule(context)) {
+        clearRegularNotifications(context)
+        return
+    }
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val show = alarmShowIntent(context)
     val registered = if (checkExisting) alarmManager.nextAlarmClock else null
@@ -215,6 +224,12 @@ fun armAlarmAt(context: Context, triggerAtMillis: Long, checkExisting: Boolean =
     }
     schedulePreAlarmCountdown(context, triggerAtMillis)
     if (AlarmControl.ringingAsset(context) == null) showGuardNotification(context)
+}
+
+private fun clearRegularNotifications(context: Context) {
+    val notifications = context.getSystemService(NotificationManager::class.java)
+    notifications.cancel(AlarmReceiver.COUNTDOWN_NOTIFICATION_ID)
+    notifications.cancel(MainActivity.GUARD_NOTIFICATION_ID)
 }
 
 // App 下发的「接下来若干次」发生时刻（逗号分隔的毫秒）。原生据此在每次响铃后/关闭后推进、续排下一次，
@@ -313,9 +328,7 @@ object AlarmControl {
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))
         // 闹钟被整体取消：清掉「接下来若干次」，免得续排逻辑据陈旧值误排
         nativePrefs(context).edit().remove(SOURCES).remove(GROUPS).remove(LOCAL).putString("upcoming_triggers", "").apply()
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.cancel(AlarmReceiver.COUNTDOWN_NOTIFICATION_ID)
-        notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
+        clearRegularNotifications(context)
     }
 
     /**
