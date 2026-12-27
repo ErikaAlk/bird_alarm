@@ -97,6 +97,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 锁屏全屏响铃的关键约束（动 targetSdk 或响铃页前必读）
 
 - **全屏响铃 = `MainActivity`(`showWhenLocked`) + 应用内响铃页 `RingScreen`**，**不是**从后台启动新 Activity。
+  横向可用宽度达到 440dp 时，响铃信息和操作分列显示。手势监听留在整屏外层。
   在 `prepareAlarmWake` 请求唤醒前读取锁屏和交互状态。息屏且未锁定时，若已解锁过、可新发高优先级全屏通知，就只保持 CPU 唤醒，由系统全屏通知点亮屏幕。提前点亮会使系统误以为用户正在操作桌面。更新已有的 1001 通知时，应用仍须负责点亮屏幕。
   targetSdk ≥ 34 的后台启动限制（BAL）会拦掉前台服务 / 广播里的 `startActivity`（logcat：`Background activity launch blocked`），
   所以 App 在后台时靠响铃通知的**全屏意图**把 MainActivity 拉起来（系统允许），App 在前台时 MainActivity 本来就在锁屏上。2026-09-26 在 API 36 模拟器上两条路都实测过。
