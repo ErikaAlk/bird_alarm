@@ -72,6 +72,7 @@ object Store {
     private const val KEY_LIBRARY = "bird_alarm_library"
     private const val KEY_THEME = "bird_alarm_theme_mode"
     private const val KEY_FADE = "bird_alarm_fade_in_seconds"
+    private const val KEY_LAST_FADE = "bird_alarm_last_fade_in_seconds"
     private const val KEY_API = "bird_alarm_xeno_api_key"
     private const val KEY_LIGHT = "bird_alarm_light_sync"
     private const val KEY_WEBHOOK = "bird_alarm_light_webhook"
@@ -127,7 +128,6 @@ object Store {
         private set
 
     private var initialized = false
-    private var lastFadeIn = 30
     private var lastLightPush: Pair<String, String>? = null
     private var lightRevision = 0L
     /** 上次用蓝牙写成功的：绑定 ID 和写进去的设置。 */
@@ -158,7 +158,6 @@ object Store {
         kv = PrefsStore(prefs)
         migrateFromFlutter()
         settings = readSettings()
-        if (settings.fadeInSeconds > 0) lastFadeIn = settings.fadeInSeconds
         val storedAlarms = prefs.getString(KEY_ALARMS, null)
         alarms = storedAlarms?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
             ?: initialAlarms(save = storedAlarms == null)
@@ -616,14 +615,19 @@ object Store {
     }
 
     fun setFadeIn(seconds: Int) {
-        if (seconds > 0) lastFadeIn = seconds
+        val previous = settings.fadeInSeconds
+        val editor = prefs.edit().putLong(KEY_FADE, seconds.toLong())
+        if (seconds == 0 && previous > 0) editor.putInt(KEY_LAST_FADE, previous)
+        editor.apply()
         settings = settings.copy(fadeInSeconds = seconds)
-        prefs.edit().putLong(KEY_FADE, seconds.toLong()).apply()
         AlarmControl.saveFadeIn(app, seconds)
     }
 
     /** 重新打开渐响时还是上次选的时长。 */
-    fun setFadeInEnabled(enabled: Boolean) = setFadeIn(if (enabled) lastFadeIn else 0)
+    fun setFadeInEnabled(enabled: Boolean) {
+        if (enabled == (settings.fadeInSeconds > 0)) return
+        setFadeIn(if (enabled) prefs.getInt(KEY_LAST_FADE, 30) else 0)
+    }
 
     fun setApiKey(key: String) {
         settings = settings.copy(xenoApiKey = key.trim())
