@@ -15,6 +15,20 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `两个课表时间原本相同时只按当天适用的时间判断用户改动`() {
+        val original = alarm(RepeatRule.ClassSchedule).copy(noEarlyTime = LocalTime.of(7, 0))
+        val moveEarly = original.copy(time = LocalTime.of(8, 0))
+        val moveLate = original.copy(noEarlyTime = LocalTime.of(9, 0))
+        val early = ms(9, 28, 7, 0)
+        val late = ms(9, 29, 7, 0)
+        CadenceSchedule.update(monday, 2, listOf(ms(9, 28, 8, 30)), zone)
+        assertFalse(keepsOccurrence(original, moveEarly, early, zone))
+        assertTrue(keepsOccurrence(original, moveLate, early, zone))
+        assertTrue(keepsOccurrence(original, moveEarly, late, zone))
+        assertFalse(keepsOccurrence(original, moveLate, late, zone))
+    }
+
+    @Test
     fun `到点后把工作日改成节假日立即取消工作日本轮`() {
         val at = ms(9, 28, 7, 0)
         val original = alarm(RepeatRule.ChinaWorkdays)

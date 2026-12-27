@@ -196,7 +196,10 @@ internal fun keepsOccurrence(
     if (current == null || !current.enabled) return false
     val day = millisToLocal(at, zone).toLocalDate()
     fun matches(time: LocalTime) = day.atTime(time).epochMillis(zone) == at
-    if (current.rule != previous.rule || (current.rule == RepeatRule.Weekdays && current.repeatDays != previous.repeatDays)) {
+    val splitClassTimes = current.rule == RepeatRule.ClassSchedule &&
+        matches(previous.time) && matches(previous.noEarlyTime) && current.time != current.noEarlyTime
+    if (current.rule != previous.rule || splitClassTimes ||
+        (current.rule == RepeatRule.Weekdays && current.repeatDays != previous.repeatDays)) {
         return current.timeOn(day)?.let(::matches) == true
     }
     // 课表在读取中时，按原排程使用的时间判断用户有没有改动这一轮。
