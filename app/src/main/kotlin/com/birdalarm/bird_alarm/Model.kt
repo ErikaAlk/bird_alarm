@@ -164,13 +164,30 @@ data class BirdName(val sci: String, val display: String, val cn: String, val en
         display.contains(query, true) || cn.contains(query, true) || en.contains(query, true) || sci.contains(query, true)
 }
 
-internal fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
+internal fun alternateNames(title: String, english: String, scientific: String): List<String> =
+    listOf(english.trim(), scientific.trim())
+        .filter { it.isNotEmpty() && !it.equals(title.trim(), ignoreCase = true) }
+        .distinctBy { it.lowercase() }
+
+internal fun searchRecordings(query: String, library: List<BirdSound>): Pair<List<BirdSound>, List<BirdSound>> {
+    val term = query.trim()
+    if (term.isEmpty()) return emptyList<BirdSound>() to library
+    val (matching, other) = library.partition {
+        it.cnName.contains(term, true) || it.enName.contains(term, true) || it.sciName.contains(term, true)
+    }
+    return matching.sortedByDescending {
+        it.cnName.equals(term, true) || it.enName.equals(term, true) || it.sciName.equals(term, true)
+    } to other
+}
+
+internal fun filterNames(query: String, catalog: List<BirdName>, shownSpecies: Set<String> = emptySet()): List<BirdName> {
     val term = query.trim()
     if (term.isEmpty()) return emptyList()
     val limit = 30
     val exact = mutableListOf<BirdName>()
     val partial = mutableListOf<BirdName>()
     for (bird in catalog) {
+        if (bird.sci in shownSpecies) continue
         if (bird.matchesExactly(term)) {
             exact += bird
             if (exact.size == limit) return exact

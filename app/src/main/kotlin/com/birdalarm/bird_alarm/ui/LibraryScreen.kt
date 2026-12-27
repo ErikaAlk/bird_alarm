@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
@@ -70,8 +71,10 @@ import com.birdalarm.bird_alarm.BirdSound
 import com.birdalarm.bird_alarm.PhotoResult
 import com.birdalarm.bird_alarm.PhotoStatus
 import com.birdalarm.bird_alarm.Store
+import com.birdalarm.bird_alarm.alternateNames
 import com.birdalarm.bird_alarm.filterNames
 import com.birdalarm.bird_alarm.pickDailyBird
+import com.birdalarm.bird_alarm.searchRecordings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,16 +87,22 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
     val term = query.trim()
-    val search by produceState<Pair<String, List<BirdName>>?>(null, term, names) {
-        value = if (term.isEmpty() || names.isEmpty()) null
-        else term to withContext(Dispatchers.Default) { filterNames(term, names) }
-    }
-    val matches = search?.takeIf { it.first == term }?.second
-    val results = matches.orEmpty()
     val today = rememberMinuteClock().value.toLocalDate()
     val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
     val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
+    val (recordings, other) = remember(term, library) { searchRecordings(term, library) }
+    val shownSpecies = remember(recordings) {
+        recordings.mapNotNullTo(hashSetOf()) { sound -> sound.sciName.takeIf { it.isNotBlank() && sound.playable } }
+    }
+    val matches by key(term, names, shownSpecies) {
+        produceState<List<BirdName>?>(null) {
+            if (term.isNotEmpty() && names.isNotEmpty()) {
+                value = withContext(Dispatchers.Default) { filterNames(term, names, shownSpecies) }
+            }
+        }
+    }
+    val results = matches.orEmpty()
     var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingAudio by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -107,6 +116,13 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
         replacingId = id
         importer.launch(arrayOf("audio/*"))
     }
+    fun LazyListScope.recordingRows(items: List<BirdSound>, searching: Boolean) {
+        itemsIndexed(items, key = { _, sound -> "lib:" + sound.id }) { i, sound ->
+            val replace = sound.localMissing && sound.id.startsWith("local-")
+            SoundRow(sound, positionOf(i, items.size), fromSearch = searching,
+                onReplace = if (replace) ({ chooseAudio(sound.id) }) else null)
+        }
+    }
     BirdPage(
         "鸟鸣",
         bottomExtra = bottomExtra,
@@ -118,16 +134,22 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
                 CoTextField(query, {
                     if (it.trim() != term) Store.stopSearchPreview()
                     query = it
-                }, label = "搜索鸟种", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+                }, label = "搜索鸟种或录音", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
             }
         }
         if (query.isNotBlank()) {
+            if (recordings.isNotEmpty()) {
+                item(key = "matchedRecordings") { CoCategoryTitle("音库中的录音") }
+                recordingRows(recordings, searching = true)
+            }
             if (matches == null || names.isEmpty()) {
                 item(key = "searchLoading") { CoLoading() }
-            } else if (results.isEmpty()) {
+            } else if (results.isEmpty() && recordings.isEmpty()) {
                 item(key = "noResult") { CoEmptyState("无搜索结果") }
-            } else {
-                item(key = "resultsGap") { Spacer(Modifier.height(L.groupTop)) }
+            } else if (results.isNotEmpty()) {
+                item(key = "resultsGap") {
+                    if (recordings.isEmpty()) Spacer(Modifier.height(L.groupTop)) else CoCategoryTitle("鸟种名录")
+                }
                 itemsIndexed(results, key = { _, b -> "sp:" + b.sci }) { i, bird -> SpeciesRow(bird, positionOf(i, results.size)) }
             }
         }
@@ -137,12 +159,11 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
         }
         groupGap("xenoGap")
         item(key = "xeno") { CoListItem("xeno-canto 高级查询", CoCardPosition.Full, trailing = CoTrailing.Arrow, onClick = onOpenXeno) }
-        item(key = "libraryTitle") { CoCategoryTitle("音库") }
-        itemsIndexed(library, key = { _, s -> "lib:" + s.id }) { i, sound ->
-            val replace = sound.localMissing && sound.id.startsWith("local-")
-            SoundRow(sound, positionOf(i, library.size), onReplace = if (replace) ({ chooseAudio(sound.id) }) else null)
+        if (other.isNotEmpty()) {
+            item(key = "libraryTitle") { CoCategoryTitle(if (recordings.isEmpty()) "音库" else "其他录音") }
+            recordingRows(other, searching = false)
         }
-        item(key = "libraryFooter") { Footer("${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
+        item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
     }
 }
 
@@ -174,7 +195,8 @@ private fun SpeciesRow(bird: BirdName, position: CoCardPosition) {
     CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird) }, enabled = !downloading) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
-            RowText(metaText(listOf(bird.en, bird.sci)))
+            val names = alternateNames(bird.display, bird.en, bird.sci)
+            if (names.isNotEmpty()) RowText(metaText(names))
         }
         when {
             downloading -> DownloadState(key)
@@ -191,12 +213,14 @@ fun SoundRow(
     position: CoCardPosition,
     onAdd: ((BirdSound) -> Unit)? = null,
     onReplace: (() -> Unit)? = null,
+    fromSearch: Boolean = false,
 ) {
     val downloading = isDownloading(sound.id)
-    CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound) }, enabled = sound.playable || (onReplace != null && !downloading)) {
+    CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound, fromSearch) }, enabled = sound.playable || (onReplace != null && !downloading)) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
-            RowText(metaText(listOf(sound.enName, sound.sciName)), maxLines = 1)
+            val names = alternateNames(sound.cnName, sound.enName, sound.sciName)
+            if (names.isNotEmpty()) RowText(metaText(names), maxLines = 1)
             RowText(metaText(listOf(if (sound.localMissing) "本地文件不可用" else sound.source)), maxLines = 1)
         }
         if (onAdd != null) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
@@ -279,7 +303,11 @@ private fun DailyBirdCard(bird: BirdName) {
             Box(Modifier.fillMaxWidth().height(96.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = L.paddingH, vertical = 12.dp)) {
                 BasicText(bird.display, maxLines = 1, overflow = TextOverflow.Ellipsis, style = CoTokens.Type.headlineL.dp().copy(color = white))
-                BasicText("${bird.en} · ${bird.sci}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = CoTokens.Type.bodyXS.dp().copy(color = white.copy(alpha = 0.88f)))
+                val names = alternateNames(bird.display, bird.en, bird.sci)
+                if (names.isNotEmpty()) {
+                    BasicText(names.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = CoTokens.Type.bodyXS.dp().copy(color = white.copy(alpha = 0.88f)))
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(L.paddingH), verticalAlignment = Alignment.CenterVertically) {

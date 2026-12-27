@@ -12,6 +12,25 @@ import java.time.Duration
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
     @Test
+    fun `副标题省略已有名称同时保留不同的英文名和学名`() {
+        assertEquals(emptyList<String>(), alternateNames("Check", "Check", ""))
+        assertEquals(listOf("Cuculus canorus"), alternateNames("Common Cuckoo", " common cuckoo ", "Cuculus canorus"))
+        assertEquals(listOf("Common Cuckoo", "Cuculus canorus"), alternateNames("大杜鹃", "Common Cuckoo", "Cuculus canorus"))
+    }
+
+    @Test
+    fun `录音按名称搜索保留缺失条目并且只出现一次`() {
+        val exact = BirdSound("local-1", "Check", "Check", "", "用户上传", localMissing = true)
+        val partial = exact.copy(id = "local-2", cnName = "Check 2", enName = "Check 2")
+        val bird = BirdSound("starter-1", "大杜鹃", "Common Cuckoo", "Cuculus canorus", "内置")
+        val library = listOf(partial, bird, exact)
+        assertEquals(listOf(exact, partial) to listOf(bird), searchRecordings(" check ", library))
+        assertEquals(listOf(bird), searchRecordings("CANORUS", library).first)
+        assertEquals(listOf(bird), searchRecordings("cuckoo", library).first)
+        assertEquals(library, searchRecordings("  ", library).second)
+    }
+
+    @Test
     fun `完整鸟名优先于前面几十个部分匹配的鸟种`() {
         val data = org.json.JSONArray(java.io.File("src/main/assets/data/avilist_ioc_names.json").readText())
         val catalog = (0 until data.length()).map { index ->
@@ -19,6 +38,10 @@ class TextTest {
             BirdName(item.optString("sci"), item.optString("display"), item.optString("cn"), item.optString("en"))
         }
         assertEquals(emptyList<BirdName>(), filterNames("  ", catalog))
+        val shown = searchRecordings("雕", BirdAlarmAssets.starters).first.map { it.sciName }.toSet()
+        val others = catalog.filter { it.matches("雕") && it.sci !in shown }.take(30)
+        assertEquals(30, others.size)
+        assertEquals(others, filterNames("雕", catalog, shown))
         for (query in listOf("鹪鹩", "莺雀", "麻雀")) {
             val result = filterNames(" $query ", catalog)
             val target = catalog.first { it.cn == query }
