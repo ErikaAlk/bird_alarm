@@ -778,13 +778,6 @@ object Store {
         }
     }
 
-    fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
-        val q = query.trim()
-        // 没输入就什么都不列：名录有一万多条，按顺序列前 30 条永远是那几只鸵鸟，看着像界面卡死了
-        if (q.isEmpty()) return emptyList()
-        return catalog.asSequence().filter { it.matches(q) }.take(30).toList()
-    }
-
     private val bySpecies by androidx.compose.runtime.derivedStateOf {
         buildMap<String, BirdSound> {
             for (sound in library) {

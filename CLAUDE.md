@@ -146,7 +146,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   manifest 里的 `VIBRATE` 权限必需。阈值别调小，也别改成单击 / 双击。`RingGestureTest` 守住这几条。
 - **每日一鸟的照片**（`BirdPhotos`）：先 iNaturalist（**必须带 `photo_license` 过滤**，票数最高的常是 All rights reserved），没有再退到 Wikimedia Commons 物种分类。
   「查失败」和「确实没有」必须分开：失败不写缓存、下次重试，「没有」记 7 天。图片自己下到本地再显示（能设超时、能重试）。**署名不能省**。
-- **鸟鸣库不放「不搜也显示的名录列表」**：名录一万多条，按顺序列前 30 条永远是那几只鸵鸟。`Store.filterNames` 搜索词为空返回空。
+- **鸟鸣库搜索**：`filterNames` 搜索词为空时返回空。完整名称优先，其余按名录顺序补足，最多展示 30 条。
 - xeno-canto 的 v3 查询接口要 API Key（401 / 403 时提示去设置里检查），录音文件本身（`/{id}/download`）不要 Key。
 - **星期格双击全选**：自己按时间戳判双击（单击零延迟），判「已全选则清空」要看**第一下之前**的选择。
 - **列表项别用左滑手势**：整页左右滑动要留给翻页。删除走长按卡片的菜单或编辑面板里的删除（闹钟随手能重建，DESIGN §11.4 不再二次确认）。
