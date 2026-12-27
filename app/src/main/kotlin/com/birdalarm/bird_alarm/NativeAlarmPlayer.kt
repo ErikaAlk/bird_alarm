@@ -52,8 +52,12 @@ object NativeAlarmPlayer {
     private const val FADE_STEP_MILLIS = 200L
     private val fadeHandler = Handler(Looper.getMainLooper())
     private var fadeRunnable: Runnable? = null
+    private var restart: Runnable? = null
+    private var fadeStartedAt = 0L
+    private var fadeSeconds = 0
 
     fun isPlaying(): Boolean = player?.isPlaying == true
+    fun isPlayingOrRecovering(): Boolean = restart != null || isPlaying()
 
     // 渐响时长（秒）；0 = 关闭渐响，一上来就是满音量。由设置页（Store.syncSoundSettings）
     // 写进同一份 prefs，响铃那一刻读。
@@ -63,19 +67,19 @@ object NativeAlarmPlayer {
 
     // 音量从 FADE_START_VOLUME 平滑爬到满音量。用平方曲线：人耳对低音量更敏感，
     // 线性爬升听感上「前半段就已经很大了」，平方能让开头更轻、结尾更快。
-    private fun startFadeIn(mediaPlayer: MediaPlayer, seconds: Int) {
+    private fun fadeProgress(): Float = if (fadeSeconds <= 0) 1f else
+        ((SystemClock.elapsedRealtime() - fadeStartedAt).toFloat() / (fadeSeconds * 1000L)).coerceIn(0f, 1f)
+
+    private fun fadeVolume(ratio: Float) = FADE_START_VOLUME + (1f - FADE_START_VOLUME) * ratio * ratio
+
+    private fun startFadeIn(mediaPlayer: MediaPlayer) {
         cancelFade()
-        val totalMillis = seconds * 1000L
-        val startedAt = SystemClock.elapsedRealtime()
-        mediaPlayer.setVolume(FADE_START_VOLUME, FADE_START_VOLUME)
         val runnable = object : Runnable {
             override fun run() {
                 // 只给「当前这一轮」的播放器调音：铃声已被换掉/停掉时立刻收手。
                 if (player !== mediaPlayer) return
-                val ratio =
-                    ((SystemClock.elapsedRealtime() - startedAt).toFloat() / totalMillis)
-                        .coerceIn(0f, 1f)
-                val volume = FADE_START_VOLUME + (1f - FADE_START_VOLUME) * ratio * ratio
+                val ratio = fadeProgress()
+                val volume = fadeVolume(ratio)
                 try {
                     mediaPlayer.setVolume(volume, volume)
                 } catch (_: Exception) {
@@ -104,15 +108,65 @@ object NativeAlarmPlayer {
     }
 
     fun start(context: Context) {
-        if (player?.isPlaying == true) return
+        cancelRestart()
         val appContext = context.applicationContext
         val assetPath = ensureRingingAsset(appContext)
+        val trigger = nativePrefs(appContext).getLong(AlarmControl.LAST_TRIGGER, 0L)
+        player?.let {
+            if (it.isPlaying) {
+                monitor(it, appContext, trigger, canRestart = true)
+                return
+            }
+            releasePlayer(appContext)
+        }
+        fadeSeconds = fadeInSeconds(appContext)
+        fadeStartedAt = SystemClock.elapsedRealtime()
+        play(appContext, assetPath, trigger, canRestart = true)
+    }
 
+    private fun cancelRestart() {
+        restart?.let { fadeHandler.removeCallbacks(it) }
+        restart = null
+    }
+
+    private fun monitor(mp: MediaPlayer, app: Context, trigger: Long, canRestart: Boolean) {
+        fun interrupted(failed: MediaPlayer, serverDied: Boolean) {
+            if (player !== failed) return
+            releasePlayer(app)
+            val prefs = nativePrefs(app)
+            fun current() = matchesRingingRound(
+                trigger, prefs.getLong(AlarmControl.LAST_TRIGGER, 0L), AlarmControl.ringingAsset(app),
+            )
+            if (!current()) return
+            if (!serverDied || !canRestart) {
+                AlarmControl.stopSound(app)
+                return
+            }
+            // 系统媒体服务重启后必须重新创建播放器。只恢复本轮一次，关闭或贪睡会取消。
+            val resume = Runnable {
+                restart = null
+                if (!current()) return@Runnable
+                val asset = AlarmControl.ringingAsset(app) ?: return@Runnable
+                play(app, asset, trigger, canRestart = false)
+                if (player == null) AlarmControl.stopSound(app)
+            }
+            restart = resume
+            fadeHandler.postDelayed(resume, 1000L)
+        }
+        mp.setOnErrorListener { failed, what, _ ->
+            interrupted(failed, what == MediaPlayer.MEDIA_ERROR_SERVER_DIED)
+            true
+        }
+        mp.setOnCompletionListener { interrupted(it, false) }
+    }
+
+    private fun play(appContext: Context, assetPath: String, trigger: Long, canRestart: Boolean) {
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        audioManager.requestAudioFocus(focus)
-
-        val mediaPlayer = MediaPlayer()
         try {
+            val mediaPlayer = MediaPlayer()
+            player = mediaPlayer
+            audioManager.requestAudioFocus(focus)
+            monitor(mediaPlayer, appContext, trigger, canRestart)
             mediaPlayer.setAudioAttributes(attributes)
             mediaPlayer.isLooping = true
             try {
@@ -140,43 +194,34 @@ object NativeAlarmPlayer {
                 }
             }
             // 渐响开着就从很轻开始、随后爬到满音量；关着则维持原来「一上来就最大声」的行为。
-            val fadeSeconds = fadeInSeconds(appContext)
-            val initialVolume = if (fadeSeconds > 0) FADE_START_VOLUME else 1f
+            val initialVolume = fadeVolume(fadeProgress())
             mediaPlayer.setVolume(initialVolume, initialVolume)
             mediaPlayer.prepare()
             mediaPlayer.start()
-            player = mediaPlayer
-            if (fadeSeconds > 0) startFadeIn(mediaPlayer, fadeSeconds)
+            if (fadeSeconds > 0) startFadeIn(mediaPlayer)
         } catch (_: Exception) {
             // 启动失败时释放本轮资源，服务销毁时可能已有下一轮响铃，不能留到那时再清理。
-            cancelFade()
-            try {
-                mediaPlayer.release()
-            } catch (_: Exception) {
-            }
+            stop(appContext)
+        }
+    }
+
+    private fun releasePlayer(context: Context) {
+        cancelFade()
+        player?.run {
             player = null
-            audioManager.abandonAudioFocusRequest(focus)
-            nativePrefs(appContext)
-                .edit()
-                .remove("ringing_asset")
-                .putBoolean("launch_alarm", false)
-                .apply()
+            try {
+                release()
+            } finally {
+                // 通知操作传入 Service，必须用申请时的应用级 AudioManager 归还焦点。
+                context.applicationContext.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
+            }
         }
     }
 
     fun stop(context: Context) {
         interruptedAsset = null
-        cancelFade()
-        player?.run {
-            try {
-                stop()
-            } catch (_: Exception) {
-            }
-            release()
-            // 通知操作传入 Service，必须用申请时的应用级 AudioManager 归还焦点。
-            context.applicationContext.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
-        }
-        player = null
+        cancelRestart()
+        releasePlayer(context)
         nativePrefs(context)
             .edit()
             .remove("ringing_asset")

@@ -52,7 +52,7 @@ class AlarmSoundService : Service() {
             }
             ACTION_SNOOZE -> {
                 snooze()
-                return if (NativeAlarmPlayer.isPlaying()) START_STICKY else START_NOT_STICKY
+                return if (NativeAlarmPlayer.isPlayingOrRecovering()) START_STICKY else START_NOT_STICKY
             }
         }
         // 没有正在响铃的记录，满足前台契约后立即停止。
@@ -114,7 +114,7 @@ class AlarmSoundService : Service() {
     private fun snooze() {
         if (!Permissions.canSchedule(this)) {
             // 系统重建服务时，通知操作可能先于恢复播放的空 Intent 到达。
-            if (!NativeAlarmPlayer.isPlaying()) ring(keepTrigger = true)
+            if (!NativeAlarmPlayer.isPlayingOrRecovering()) ring(keepTrigger = true)
             android.widget.Toast.makeText(this, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
             return
         }
