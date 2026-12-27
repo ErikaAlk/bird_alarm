@@ -25,6 +25,15 @@ class TextTest {
     }
 
     @Test
+    fun `倒计时跟随贪睡到期时刻及显示单位刷新`() {
+        assertEquals(28_801L, countdownRefreshMillis(Duration.ofMillis(268_800)))
+        assertEquals(1L, countdownRefreshMillis(Duration.ofMinutes(1)))
+        assertEquals(59_999L, countdownRefreshMillis(Duration.ofMillis(59_999)))
+        assertEquals(1L, countdownRefreshMillis(Duration.ofDays(1)))
+        assertEquals(1_800_001L, countdownRefreshMillis(Duration.ofMinutes(1470)))
+    }
+
+    @Test
     fun `贪睡的最后一分钟使用完整语句`() {
         assertEquals("距离下次响铃还有 1 分钟", nextRingStatus(Duration.ofSeconds(60)))
         assertEquals("距离下次响铃不到 1 分钟", nextRingStatus(Duration.ofMillis(59_999)))

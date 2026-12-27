@@ -83,7 +83,6 @@ private const val DOUBLE_TAP_MS = 320L
 
 @Composable
 fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
-    val now by rememberMinuteClock()
     // 按响铃时间排；时间相同按 id（创建先后）
     val alarms = remember(Store.alarms) { Store.alarms.sortedWith(compareBy({ it.time }, { it.id })) }
     val switchLabels = remember(alarms) {
@@ -100,7 +99,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
             }
         }
     }
-    val status = remember(now, Store.alarms, Store.calendarVersion) { Store.nextRingStatus() }
+    val status by rememberRingStatus()
     BirdPage("闹钟", bottomExtra = bottomExtra) {
         item(key = "status") { StatusLine(status) }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
