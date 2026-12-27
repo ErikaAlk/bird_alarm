@@ -814,20 +814,16 @@ object Store {
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────
 
+    private val libraryLock = Mutex()
     private var recordingCheck: kotlinx.coroutines.Job? = null
 
     private fun refreshRecordings() {
         recordingCheck?.cancel()
         recordingCheck = scope.launch {
-            // 文件检查期间可能有新录音入库，不能用旧列表覆盖。
-            do {
+            libraryLock.withLock {
                 val snapshot = library
-                val checked = withContext(Dispatchers.IO) { snapshot.map { it.checkLocalFile() } }
-                if (library === snapshot) {
-                    library = checked
-                    return@launch
-                }
-            } while (true)
+                library = withContext(Dispatchers.IO) { snapshot.map { it.checkLocalFile() } }
+            }
         }
     }
 
@@ -849,10 +845,28 @@ object Store {
         return false
     }
 
-    private fun persistLibrary() {
+    private const val LIBRARY_WRITE_ERROR = "无法保存音库记录，请检查设备存储空间"
+
+    private suspend fun changeLibrary(
+        newFile: File? = null,
+        change: (List<BirdSound>) -> List<BirdSound>,
+    ): Boolean = libraryLock.withLock {
         check(!libraryReadOnly)
-        prefs.edit().putString(KEY_LIBRARY, BirdSound.listToJson(library.filterNot { it.builtIn })).apply()
+        val next = change(library)
+        if (next === library) return@withLock true
+        val saved = withContext(Dispatchers.IO) {
+            val previous = prefs.getString(KEY_LIBRARY, null)
+            val raw = BirdSound.listToJson(next.filterNot { it.builtIn })
+            if (prefs.edit().putString(KEY_LIBRARY, raw).commit()) return@withContext true
+            // commit 失败也会改变进程内的偏好值，其他设置随后写入时会一并保存。
+            prefs.edit().putString(KEY_LIBRARY, previous).apply()
+            newFile?.let { java.nio.file.Files.deleteIfExists(it.toPath()) }
+            false
+        }
+        if (!saved) return@withLock false
+        library = next
         updateSoundPool()
+        true
     }
 
     private fun updateSoundPool() {
@@ -861,9 +875,12 @@ object Store {
 
     fun addSound(sound: BirdSound) {
         if (!canEditLibrary()) return
-        if (library.any { it.id == sound.id || it.id == "${sound.id}-local" }) return
-        library = library + sound
-        persistLibrary()
+        scope.launch {
+            val saved = changeLibrary { current ->
+                if (current.any { it.id == sound.id || it.id == "${sound.id}-local" }) current else current + sound
+            }
+            if (!saved) toast(LIBRARY_WRITE_ERROR)
+        }
     }
 
     private val audioWorkspace by lazy { AudioWorkspace(app.cacheDir) }
@@ -904,10 +921,10 @@ object Store {
                 val name = display.substringBeforeLast('.')
                 BirdSound(replacingId ?: id, name, name, "", "用户上传", localPath = file.absolutePath)
             }
-            if (previous == null) addSound(sound) else {
-                library = library.map { if (it.id == previous.id) sound else it }
-                persistLibrary()
+            val saved = changeLibrary(File(checkNotNull(sound.localPath))) { current ->
+                if (previous == null) current + sound else current.map { if (it.id == previous.id) sound else it }
             }
+            check(saved) { LIBRARY_WRITE_ERROR }
             toast("已导入“${sound.cnName}”")
         } catch (e: Exception) {
             toast("导入失败：${e.audioMessage(failure)}")
@@ -1060,9 +1077,11 @@ object Store {
             }
             val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
+            val saved = changeLibrary(File(path)) { current ->
+                current.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
+            }
+            check(saved) { LIBRARY_WRITE_ERROR }
             if (previewing == sound.id) stopPreview()
-            library = library.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
-            persistLibrary()
             notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
             toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
