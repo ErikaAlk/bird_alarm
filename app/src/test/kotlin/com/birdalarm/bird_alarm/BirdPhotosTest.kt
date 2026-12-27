@@ -26,6 +26,27 @@ class BirdPhotosTest {
     }
 
     @Test
+    fun `iNaturalist 的许可证名称不能代替作者署名`() {
+        for (label in listOf("CC-BY", "CC BY 4.0", "(cc by)", "CC-BY · CC-BY", "© (CC BY 4.0)", "(c) (CC BY)")) {
+            val cache = JSONObject().put("url", "a").put("attribution", "iNaturalist · $label")
+            assertNull(label, BirdPhotos.readCache(cache.toString(), 1L))
+            val body = """{"results":[{"photos":[{"url":"a","license_code":"cc-by","attribution":"$label"}]}]}"""
+            assertEquals(label, PhotoStatus.None, BirdPhotos.parseINaturalist(body).status)
+        }
+    }
+
+    @Test
+    fun `iNaturalist 可使用观察者署名并允许 CC0 无作者`() {
+        val body = """{"results":[{"user":{"login":"Birdwatcher"},"photos":[{"url":"a","license_code":"cc-by","attribution":"CC-BY"}]}]}"""
+        assertEquals("iNaturalist · Birdwatcher · CC-BY", BirdPhotos.parseINaturalist(body).photo?.attribution)
+        val cc0 = """{"results":[{"photos":[{"url":"a","license_code":"cc0"}]}]}"""
+        val credit = BirdPhotos.parseINaturalist(cc0).photo?.attribution
+        assertEquals("iNaturalist · CC0", credit)
+        val cache = JSONObject().put("url", "a").put("attribution", credit)
+        assertEquals(credit, BirdPhotos.readCache(cache.toString(), 1L)?.photo?.attribution)
+    }
+
+    @Test
     fun `接口返回错误对象时允许重试`() {
         assertEquals(PhotoStatus.Failed, BirdPhotos.parseCommons("""{"error":{"code":"maxlag"}}""").status)
         assertEquals(PhotoStatus.Failed, BirdPhotos.parseINaturalist("""{"error":"busy"}""").status)
@@ -65,6 +86,13 @@ class BirdPhotosTest {
         assertEquals(null, BirdPhotos.readCache(cache("Wikimedia Commons · A · GFDL"), 1L))
         val valid = cache("Wikimedia Commons · A · B · CC BY-SA 4.0")
         assertEquals(PhotoStatus.Found, BirdPhotos.readCache(valid, 1L)?.status)
+    }
+
+    @Test
+    fun `Commons 的作者不能只有许可名称`() {
+        val cache = JSONObject().put("url", "a").put("attribution", "Wikimedia Commons · CC BY 4.0 · CC BY 4.0")
+        assertNull(BirdPhotos.readCache(cache.toString(), 1L))
+        assertEquals(PhotoStatus.None, BirdPhotos.parseCommons(commons.replace("Rejoice Gassah", "CC BY 4.0")).status)
     }
 
     @Test
