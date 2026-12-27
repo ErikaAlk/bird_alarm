@@ -441,18 +441,24 @@ object Store {
     private fun readCadence(first: LocalDate): List<Long>? {
         if (!Permissions.hasScheduleAccess(app)) return null
         val out = ArrayList<Long>()
-        for (offset in listOf(0L, 7L)) {
-            val from = first.plusDays(offset).atStartOfDay().epochMillis()
-            val to = first.plusDays(offset + 7).atStartOfDay().epochMillis()
-            val uri = Uri.parse("content://click.erikaalk.cadence.schedule/classes?from=$from&to=$to")
-            try {
-                app.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val column = c.getColumnIndexOrThrow("start_ms")
-                    while (c.moveToNext()) out += c.getLong(column)
-                } ?: return null
-            } catch (_: Exception) {
-                return null
+        val classes = Uri.parse("content://click.erikaalk.cadence.schedule/classes")
+        try {
+            // 课表进程退出时不能让系统连带终止响铃服务。两周共用同一连接。
+            val provider = app.contentResolver.acquireUnstableContentProviderClient(classes) ?: return null
+            provider.use {
+                for (offset in listOf(0L, 7L)) {
+                    val from = first.plusDays(offset).atStartOfDay().epochMillis()
+                    val to = first.plusDays(offset + 7).atStartOfDay().epochMillis()
+                    val uri = classes.buildUpon().appendQueryParameter("from", from.toString())
+                        .appendQueryParameter("to", to.toString()).build()
+                    provider.query(uri, null, null, null, null)?.use { c ->
+                        val column = c.getColumnIndexOrThrow("start_ms")
+                        while (c.moveToNext()) out += c.getLong(column)
+                    } ?: return null
+                }
             }
+        } catch (_: Exception) {
+            return null
         }
         return out
     }

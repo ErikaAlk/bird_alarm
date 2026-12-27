@@ -122,6 +122,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 早八按 `scheduleDayOf()` 判：Cadence 课表里第一节 9 点前开始 = 早八；否则工作日 = 无早八，休息日 = 节假日。**课表里没有这天（没装 Cadence、没授权、超出范围）的工作日按早八**，
   宁可 7 点响，不能 8:30 才响、睡过第一节课。别改成「不知道就当没课」。
 - 课表只在内存（`CadenceSchedule`），每次 `sync` 前和回到前台时读今天起 14 天（Cadence 一次最多 8 天，分两段）。接口约定在 Cadence 仓库的 `docs/对外接口.md`，
+  两段查询共用 `acquireUnstableContentProviderClient`，避免课表进程崩溃时系统终止闹钟进程。任一段不可用时整次课表视为未知。
   manifest 里的 `<queries><provider>` 和 `READ_SCHEDULE` 权限缺一不可。保存启用的「课表」闹钟时，若 Cadence 可用且尚未授权则申请读取权限。权限自检仅在课表闹钟启用时显示该项。
 - **光闹钟联动推的是一串时刻**：`Store.pushLight()` 把接下来 8 次响铃各减提前量 POST 给 HA webhook（`{"linked":true,"times":[秒]}`），HA 自己挑最近一次写进灯。
   修改联动配置和恢复备份时通过 `syncLightSettings()` 先登记系统复查，再异步推送。首次请求中断时也要保留下一次复查。
