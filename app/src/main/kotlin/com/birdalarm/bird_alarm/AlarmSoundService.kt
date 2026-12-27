@@ -22,13 +22,14 @@ class AlarmSoundService : Service() {
         // 系统重建仍在响铃的服务时，沿用本轮鸟鸣和通知操作标识。贪睡已登记时只等待下次广播。
         if (intent == null) {
             if (NativeAlarmPlayer.restoreInterrupted(this)) {
-                ring(resuming = true)
+                ring(keepTrigger = true)
                 return START_STICKY
             }
-            if (armedRunnable != null || NativeAlarmPlayer.isPlaying()) return START_STICKY
+            if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
         }
-        if (intent?.action == ACTION_STOP || intent?.action == ACTION_SNOOZE) {
-            if (AlarmControl.ringingAsset(this) == null || intent.data != ringActionUri(this)) {
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_SNOOZE || intent?.action == ACTION_RING) {
+            val current = intent.data == ringActionUri(this)
+            if (!current || (AlarmControl.ringingAsset(this) == null && !NativeAlarmPlayer.restoreInterrupted(this))) {
                 if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
                 stopSelf(startId)
                 return START_NOT_STICKY
@@ -46,7 +47,7 @@ class AlarmSoundService : Service() {
                 return START_STICKY
             }
             ACTION_RING -> {
-                ring()
+                ring(keepTrigger = true, alreadyAwake = true)
                 return START_STICKY
             }
             ACTION_SNOOZE -> {
@@ -75,33 +76,20 @@ class AlarmSoundService : Service() {
         handler.postDelayed(armedRunnable!!, delay)
     }
 
-    private fun ring(resuming: Boolean = false) {
+    private fun ring(keepTrigger: Boolean = false, alreadyAwake: Boolean = false) {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
         val prefs = nativePrefs(this)
-        val now = System.currentTimeMillis()
-        val lastTrigger = prefs.getLong("last_trigger_at", 0L)
-        if (now - lastTrigger < 3_000 && NativeAlarmPlayer.isPlaying()) {
-            // 即便判定为"重复触发"（AlarmReceiver 已抢先起播并写了 last_trigger_at），也必须
-            // 补发响铃前台通知再返回：它是全应用唯一带「全屏意图 + 关闭/贪睡键 + Live Update 提级」
-            // 的通知，同时满足 startForegroundService 的前台契约。否则会出现"只响声、无通知、
-            // 无全屏、无流体云"。鸟名复用 AlarmReceiver 已写好的 ringing_asset。
-            NativeAlarmPlayer.ensureRingingAsset(this)
-            startForeground(NOTIFICATION_ID, buildNotification(isRinging = true))
-            return
-        }
-        prefs.edit()
-            .putBoolean("launch_alarm", true)
-            .putLong("last_trigger_at", if (resuming) lastTrigger else now)
-            .apply()
-
-        val wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(
+        if (!alreadyAwake) {
+            val editor = prefs.edit().putBoolean("launch_alarm", true)
+            if (!keepTrigger) editor.putLong("last_trigger_at", System.currentTimeMillis())
+            editor.apply()
+            @Suppress("DEPRECATION")
+            getSystemService(PowerManager::class.java).newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "bird_alarm:service_wake"
-            )
-        @Suppress("DEPRECATION")
-        wakeLock.acquire(30_000)
+            ).acquire(30_000)
+        }
         // 先确定本轮鸟鸣，确保通知能显示正确鸟名（通知在播放器启动前就要构建）。
         NativeAlarmPlayer.ensureRingingAsset(this)
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = true))
@@ -113,7 +101,7 @@ class AlarmSoundService : Service() {
         }
         // 锁屏/息屏时把主界面(MainActivity, 含 showWhenLocked)带到前台显示全屏
         // 响铃遮罩；亮屏已解锁时不打断用户，只用通知。通知的全屏意图作为兜底。
-        if (shouldUseFullScreen(this)) {
+        if (!alreadyAwake && shouldUseFullScreen(this)) {
             try {
                 startActivity(fullScreenAlarmIntent(this))
             } catch (_: Exception) {

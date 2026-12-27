@@ -41,9 +41,7 @@ class BootReceiver : BroadcastReceiver() {
             (context.applicationContext as BirdApplication).initializeBackup()
             if (Store.needsLightSync(context)) LightSync.schedule(context, Duration.ofMinutes(1))
         }
-        // 进程没了，铃也就停了。留着 ringing_asset 的话打开 App 会弹出没有声音的响铃页，界面层也不肯重排。
-        // 本进程正在响就别动：解锁前响起来、响着的时候解锁，这时才收到 BOOT_COMPLETED
-        if (!clockChanged && !NativeAlarmPlayer.isPlaying()) AlarmControl.stopSound(context)
+        // BirdApplication 已处理旧进程的响铃记录。解锁时前台服务可能还在启动，补排不能停止它。
         val now = System.currentTimeMillis()
         if (hasQueue) AlarmControl.adjustTimeZone(context)
         if (hasQueue) restoreRegular(context, now)
