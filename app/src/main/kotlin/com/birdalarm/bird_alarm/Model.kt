@@ -79,7 +79,7 @@ data class BirdAlarm(
         fun fromJson(json: JSONObject): BirdAlarm = BirdAlarm(
             id = json.recordId(),
             time = LocalTime.of(json.optInt("hour", 7), json.optInt("minute", 0)),
-            repeatDays = json.optJSONArray("repeatDays")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() }.orEmpty(),
+            repeatDays = parseRepeatDays(json),
             rule = parseRule(json),
             enabled = json.optBoolean("enabled", true),
             label = json.optString("label", "晨间鸟鸣"),
@@ -89,6 +89,18 @@ data class BirdAlarm(
                 json.optInt("noEarlyMinute", DEFAULT_NO_EARLY.minute),
             ),
         )
+
+        private fun parseRepeatDays(json: JSONObject): Set<Int> {
+            if (!json.has("repeatDays")) return emptySet()
+            val days = requireNotNull(json.optJSONArray("repeatDays")) { "重复星期应为数组" }
+            return buildSet {
+                for (index in 0 until days.length()) {
+                    val day = days.get(index)
+                    require(day is Int && day in 1..7) { "重复星期应为 1 到 7 的整数" }
+                    add(day)
+                }
+            }
+        }
 
         private fun parseRule(json: JSONObject): RepeatRule = when (json.optString("repeatRule")) {
             "chinaWorkdays" -> RepeatRule.ChinaWorkdays
