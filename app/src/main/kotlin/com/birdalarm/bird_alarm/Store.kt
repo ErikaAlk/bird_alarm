@@ -955,11 +955,13 @@ object Store {
         val title = "正在下载“${sound.cnName}”"
         val notifier = DownloadNotifier(app)
         notifier.update(title, "正在接收鸟鸣音频", -1)
+        var localFailure: String? = "无法创建临时文件，请检查设备存储空间"
         try {
             var lastPercent = -1
             var lastAt = 0L
             val path = withContext(Dispatchers.IO) {
                 withAudioSource(audioWorkspace.directory()) { raw ->
+                    localFailure = null
                     Http.download(url, raw) { done, total ->
                         if (total <= 0) return@download
                         val percent = (done * 100 / total).toInt()
@@ -971,6 +973,7 @@ object Store {
                             notifier.update(title, "$percent%", percent)
                         }
                     }
+                    localFailure = "无法转码或保存录音，请检查文件格式和设备存储空间"
                     withContext(Dispatchers.Main) { progress(null) }
                     notifier.update(title, "正在转码为闹钟音频…", -1)
                     prepareRecording(raw, sound.id)
@@ -984,15 +987,17 @@ object Store {
             notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
             toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
-            notifier.finish("鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
-            toast("下载失败：${e.xenoMessage()}")
+            val reason = e.audioMessage(localFailure)
+            notifier.finish("鸟鸣下载失败", "${sound.cnName}：$reason")
+            toast("下载失败：$reason")
         }
     }
 
-    private fun Throwable.audioMessage(failure: String): String = when {
+    private fun Throwable.audioMessage(failure: String?): String = when {
         generateSequence(this) { it.cause }.any {
             it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
         } -> "设备存储空间不足，请清理后重试"
+        failure == null -> xenoMessage()
         this is SecurityException -> "没有读取权限，请重新选择文件"
         this is IOException || this is IllegalArgumentException -> failure
         else -> userMessage()
