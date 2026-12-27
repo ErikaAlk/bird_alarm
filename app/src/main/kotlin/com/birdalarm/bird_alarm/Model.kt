@@ -69,6 +69,12 @@ data class BirdAlarm(
         const val DEFAULT_LABEL = "鸟鸣唤醒"
         val DEFAULT_NO_EARLY: LocalTime = LocalTime.of(8, 30)
 
+        internal fun initial(activeId: String?, sources: JSONObject, now: Long): BirdAlarm {
+            val id = activeId ?: sources.keys().asSequence().map { sources.getString(it) }
+                .distinct().singleOrNull() ?: "${now * 1000}"
+            return BirdAlarm(id, LocalTime.of(7, 30), setOf(1, 2, 3, 4, 5), RepeatRule.Weekdays, true, "工作日鸟鸣")
+        }
+
         fun fromJson(json: JSONObject): BirdAlarm = BirdAlarm(
             id = json.getString("id"),
             time = LocalTime.of(json.optInt("hour", 7), json.optInt("minute", 0)),
