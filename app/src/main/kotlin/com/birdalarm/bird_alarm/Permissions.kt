@@ -22,6 +22,10 @@ enum class AlarmPermission(val title: String, val purpose: String) {
 }
 
 object Permissions {
+    private fun NotificationManager.blockedChannel(): String? =
+        listOf(AlarmSoundService.CHANNEL_ID, AlarmReceiver.COUNTDOWN_CHANNEL_ID, DownloadNotifier.CHANNEL_ID)
+            .firstOrNull { getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE }
+
     fun canSchedule(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
@@ -32,8 +36,8 @@ object Permissions {
         val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val base = mapOf(
-            // 运行时权限给了还不够：用户可能在系统里把整个通知关掉
-            AlarmPermission.Notifications to (notificationGranted && notificationManager.areNotificationsEnabled()),
+            AlarmPermission.Notifications to (notificationGranted && notificationManager.areNotificationsEnabled() &&
+                notificationManager.blockedChannel() == null),
             AlarmPermission.FullScreenIntent to (Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()),
             AlarmPermission.ExactAlarm to canSchedule(context),
             AlarmPermission.Battery to powerManager.isIgnoringBatteryOptimizations(context.packageName),
@@ -52,7 +56,11 @@ object Permissions {
                     activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001)
                     return
                 }
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                val manager = activity.getSystemService(NotificationManager::class.java)
+                val blocked = if (manager.areNotificationsEnabled()) manager.blockedChannel() else null
+                val settings = if (blocked == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, blocked)
+                settings.putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
             }
             AlarmPermission.FullScreenIntent ->
                 if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri) else appDetails(packageUri)
