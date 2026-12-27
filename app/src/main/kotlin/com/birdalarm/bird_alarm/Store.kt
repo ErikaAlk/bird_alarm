@@ -732,12 +732,14 @@ object Store {
 
     fun setWebhook(url: String) {
         val old = settings.lightWebhook
-        if (old == url.trim()) return
+        val endpoint = url.trim()
+        if (old == endpoint) return
         val pending = if (settings.lightSync && lightEndpoint(old) != null) pendingUnlinks + old else pendingUnlinks
-        settings = settings.copy(lightWebhook = url.trim())
+        settings = settings.copy(lightWebhook = endpoint)
+        lightStatus = LightStatus(if (endpoint.isEmpty()) "未填写 webhook 地址" else "")
         invalidateLight()
-        prefs.edit().putString(KEY_WEBHOOK, url.trim())
-            .saveUnlinks(if (settings.lightSync) pending - url.trim() else pending)
+        prefs.edit().putString(KEY_WEBHOOK, endpoint)
+            .saveUnlinks(if (settings.lightSync) pending - endpoint else pending)
         scope.launch { pushLight() }
     }
 
