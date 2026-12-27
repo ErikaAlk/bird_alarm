@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -59,32 +58,25 @@ class AlarmReceiver : BroadcastReceiver() {
             .putLong("last_trigger_at", now)
             .apply()
 
-        val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "bird_alarm:alarm_wake"
-            )
-        @Suppress("DEPRECATION")
-        wakeLock.acquire(30_000)
-
         // 先确定鸟鸣供响铃页显示。后台广播阶段申请音频焦点会被系统拒绝。
         NativeAlarmPlayer.ensureRingingAsset(context)
 
-        try {
+        val serviceRequested = try {
             val soundIntent = Intent(context, AlarmSoundService::class.java)
                 .setAction(AlarmSoundService.ACTION_RING)
                 .setData(ringActionUri(context))
-            checkNotNull(context.startForegroundService(soundIntent))
+            context.startForegroundService(soundIntent) != null
         } catch (_: Exception) {
-            NativeAlarmPlayer.start(context)
+            false
         }
+        val fullScreen = prepareAlarmWake(context, "bird_alarm:alarm_wake", postingNotification = serviceRequested)
+        if (!serviceRequested) NativeAlarmPlayer.start(context)
 
         // 响铃通知统一由 AlarmSoundService 负责（含全屏意图 + 关闭/贪睡动作），这里不再
         // 单独 notify(1001)，避免抢同一 id。锁屏/息屏时尝试直接拉起全屏响铃页——targetSdk 36 上
         // 后台 startActivity 多半被 BAL 拦掉（已 try/catch 吞掉），真正的全屏兜底靠响铃通知的
         // setFullScreenIntent + MainActivity 的 showWhenLocked；亮屏已解锁时只用通知，不打断用户。
-        if (shouldUseFullScreen(context)) {
+        if (fullScreen) {
             try {
                 context.startActivity(fullScreenAlarmIntent(context))
             } catch (_: Exception) {

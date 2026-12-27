@@ -42,12 +42,25 @@ fun nativePrefs(context: Context): SharedPreferences {
 // 用字符串字面量而非 compileSdk 36 才有的符号，低版本上自动忽略。
 const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
-// 锁屏或息屏 → 拉起全屏响铃页；亮屏且已解锁 → 只用通知提醒。
-// 这是「锁屏全屏响铃」的关键门控判断，集中一处，避免接收器与前台服务两份拷贝将来改岔。
-fun shouldUseFullScreen(context: Context): Boolean {
-    val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-    val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    return keyguardManager.isKeyguardLocked || !powerManager.isInteractive
+// 唤醒前记录是否需要全屏。没有锁屏时，抢先亮屏会让系统把全屏通知当作已解锁时的普通提醒。
+@Suppress("DEPRECATION")
+internal fun prepareAlarmWake(context: Context, tag: String, postingNotification: Boolean): Boolean {
+    val power = context.getSystemService(PowerManager::class.java)
+    val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    val asleep = !power.isInteractive
+    val notifications = context.getSystemService(NotificationManager::class.java)
+    val wakeWithActivity = postingNotification && asleep && !locked &&
+        context.getSystemService(UserManager::class.java).isUserUnlocked &&
+        notifications.areNotificationsEnabled() &&
+        (android.os.Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()) &&
+        (notifications.getNotificationChannel(AlarmSoundService.CHANNEL_ID)?.importance
+            ?: NotificationManager.IMPORTANCE_HIGH) >= NotificationManager.IMPORTANCE_HIGH &&
+        // 测试倒计时、连续到点都可能已发布同一 ID。更新通知不会再次触发系统全屏唤醒。
+        notifications.activeNotifications.none { it.id == AlarmSoundService.NOTIFICATION_ID }
+    val flags = if (wakeWithActivity) PowerManager.PARTIAL_WAKE_LOCK
+        else PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP
+    power.newWakeLock(flags, tag).acquire(30_000)
+    return locked || asleep
 }
 
 // 响铃时把主界面(MainActivity, 含 showWhenLocked)带到前台、由应用内响铃页接管的 Intent。
