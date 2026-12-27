@@ -42,14 +42,15 @@ class AlarmReceiver : BroadcastReceiver() {
             else -> return
         }
 
-        cancelThisAlarmRound(context)
-        // 响铃了就清掉响铃前的倒计时通知和「已守护」常驻通知（让位给响铃通知）。
-        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).apply {
-            cancel(COUNTDOWN_NOTIFICATION_ID)
-            cancel(MainActivity.GUARD_NOTIFICATION_ID)
-        }
-
         val regularTrigger = regularTriggerForRing(snooze, regularAt, now)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        if (regularTrigger != null) {
+            val manager = context.getSystemService(AlarmManager::class.java)
+            listOf(1001, 1004).forEach { manager.cancel(alarmBroadcastPendingIntent(context, it)) }
+            notifications.cancel(COUNTDOWN_NOTIFICATION_ID)
+        }
+        cancelSnooze(context)
+        notifications.cancel(MainActivity.GUARD_NOTIFICATION_ID)
         val source = if (regularTrigger == null) prefs.getString(AlarmControl.ACTIVE_ID, null) else
             org.json.JSONObject(prefs.getString(AlarmControl.SOURCES, "{}")!!).optStringOrNull(regularTrigger.toString())
         prefs.edit()
@@ -83,18 +84,11 @@ class AlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        // 当前这次已响：从「接下来若干次」时刻表里排掉本次（及更早的），把紧挨着的下一次也排上
-        // （含响铃前倒计时，可提前关）。这样即便用户从通知关掉、或 App 在后台没机会同步，相近的
-        // 下一个闹钟也不会漏排。精确闹钟不会提前触发，故 now 已 >= 本次时刻，filter{ it > now } 会排掉本次。
-        armNextUpcoming(context, now)
-        if (regularTrigger != null && readUpcomingTriggers(context).size <= 3) refreshQueue(context)
-    }
-
-    private fun cancelThisAlarmRound(context: Context) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        listOf(1001, 1004).forEach { alarmManager.cancel(alarmBroadcastPendingIntent(context, it)) }
-        // 本轮重新响起时，作废上一轮可能还挂着的贪睡。
-        cancelSnooze(context)
+        // 仅贪睡到点时，正式闹钟和倒计时仍在等待。撤销后重排会推迟几秒内即将响起的闹钟。
+        if (regularTrigger != null) {
+            armNextUpcoming(context, now)
+            if (readUpcomingTriggers(context).size <= 3) refreshQueue(context)
+        }
     }
 
     companion object {
