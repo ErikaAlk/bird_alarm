@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import click.erikaalk.coloroskit.components.CoSnackBarState
@@ -35,6 +36,29 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+
+/** 仅在主线程登记需要密钥的查找任务。拿到录音地址后，文件下载独立继续。 */
+internal class SpeciesQueries {
+    private val requests = mutableStateMapOf<String, Job>()
+
+    operator fun contains(id: String) = id in requests
+
+    fun start(id: String, request: Job) {
+        check(id !in requests)
+        requests[id] = request
+        request.start()
+    }
+
+    fun finish(id: String, request: Job) {
+        if (requests[id] === request) requests.remove(id)
+    }
+
+    fun cancelAll() {
+        val previous = requests.values.toList()
+        requests.clear()
+        previous.forEach { it.cancel() }
+    }
+}
 
 enum class ThemeMode(val key: String, val label: String) {
     System("system", "跟随系统"),
@@ -127,7 +151,9 @@ object Store {
         private set
     internal var lightStatus by mutableStateOf(LightStatus(""))
         private set
-    /** 正在下载的：id → 进度 0~1，null = 进度未知（查询录音、转码中）。 */
+    private val speciesQueries = SpeciesQueries()
+    fun isDownloading(id: String) = id in downloads || id in speciesQueries
+    /** 正在下载的：id → 进度 0~1，null = 进度未知（等待下载、转码中）。 */
     var downloads by mutableStateOf<Map<String, Float?>>(emptyMap())
         private set
     var previewing by mutableStateOf<String?>(null)
@@ -844,6 +870,7 @@ object Store {
             if (value == settings.xenoApiKey) return@withLock true
             if (!writeRecords(KEY_API) { value }) return@withLock false
             cancelSearch()
+            speciesQueries.cancelAll()
             settings = settings.copy(xenoApiKey = value)
             true
         }
@@ -1162,20 +1189,25 @@ object Store {
         val parts = bird.sci.split(Regex("\\s+"))
         if (parts.size < 2) return
         val aliasId = "species-${bird.sci}"
-        if (aliasId in downloads) return
+        if (isDownloading(aliasId)) return
         val url = xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 20) ?: return onMissingKey()
-        downloads = downloads + (aliasId to null)
-        scope.launch {
-            try {
-                val found = withContext(Dispatchers.IO) { parseXeno(Http.get(url)) }
-                val recording = found.firstOrNull() ?: throw IllegalStateException("xeno-canto 上没有这种鸟的录音")
-                downloadNow(recording.copy(cnName = bird.display, enName = bird.en, sciName = bird.sci), aliasId)
+        val request = scope.launch(start = CoroutineStart.LAZY) {
+            val recording = try {
+                withContext(Dispatchers.IO) {
+                    val body = Http.get(url)
+                    ensureActive()
+                    parseXeno(body).firstOrNull()
+                } ?: throw IllegalStateException("xeno-canto 上没有这种鸟的录音")
             } catch (e: Exception) {
+                ensureActive()
                 toast("下载失败：${e.xenoQueryMessage()}")
+                return@launch
             } finally {
-                downloads = downloads - aliasId
+                speciesQueries.finish(aliasId, coroutineContext.job)
             }
+            downloadNow(recording.copy(cnName = bird.display, enName = bird.en, sciName = bird.sci), aliasId)
         }
+        speciesQueries.start(aliasId, request)
     }
 
     fun download(sound: BirdSound) {
