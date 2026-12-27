@@ -528,7 +528,9 @@ object Store {
      * 单独一把锁：联网和蓝牙可能要等几十秒，不能挡住排闹钟。
      */
     private suspend fun pushLight(force: Boolean = false): Unit = lightLock.withLock {
+        if (savingLight) return@withLock
         if (pendingUnlinks.isNotEmpty()) unlinkPrevious(background = force)
+        if (savingLight) return@withLock
         val linked = settings.lightSync
         val url = settings.lightWebhook
         val revision = lightRevision
@@ -789,27 +791,78 @@ object Store {
         scope.launch { pushLight() }
     }
 
-    fun setLightSync(enabled: Boolean) {
+    internal const val LIGHT_WRITE_ERROR = "无法保存光闹钟设置，原设置未变，请检查设备存储空间"
+    var savingLight by mutableStateOf(false)
+        private set
+
+    suspend fun setLightSync(enabled: Boolean) = changeLight { copy(lightSync = enabled) }
+
+    suspend fun setWebhook(url: String) = changeLight { copy(lightWebhook = url.trim()) }
+
+    /** [bindId] 已经过 [LightProtocol.normalizeBindId]，空 = 清掉。 */
+    suspend fun setLightBindId(bindId: String) = changeLight { copy(lightBindId = bindId) }
+
+    private suspend fun changeLight(edit: AppSettings.() -> AppSettings): Boolean = withContext(NonCancellable) {
+        if (savingLight) return@withContext false
+        val current = settings
+        val next = current.edit()
+        if (current == next) return@withContext true
+        // 先让扫描、连接中的旧请求失效，再等待它们释放设备。
+        val interrupted = lightLock.isLocked
         invalidateLight()
-        settings = settings.copy(lightSync = enabled)
-        val url = settings.lightWebhook
-        val pending = if (!enabled && lightEndpoint(url) != null) pendingUnlinks + url else pendingUnlinks - url
-        prefs.edit().putBoolean(KEY_LIGHT, enabled).saveUnlinks(pending)
-        if (!enabled) lightStatus = LightStatus("")
-        syncLightSettings()
+        savingLight = true
+        val saved = try {
+            // 等正在进行的同步交还设备记录，防止旧地址的取消结果覆盖本次保存。
+            lightLock.withLock {
+                withContext(Dispatchers.IO) {
+                    recordWriteLock.withLock { writeLightSettings(current, next) }
+                }
+            }
+        } finally {
+            savingLight = false
+            LocalLightHistory.refresh(prefs)
+        }
+        if (saved) {
+            settings = settings.edit()
+            lightStatus = LightStatus(if (next.lightSync && next.lightWebhook.isEmpty()) "未填写 webhook 地址" else "")
+            syncLightSettings()
+        } else if (interrupted && needsLightSync(app)) {
+            LightSync.schedule(app, LIGHT_RETRY)
+        }
+        saved
     }
 
-    fun setWebhook(url: String) {
-        val old = settings.lightWebhook
-        val endpoint = url.trim()
-        if (old == endpoint) return
-        val pending = if (settings.lightSync && lightEndpoint(old) != null) pendingUnlinks + old else pendingUnlinks
-        settings = settings.copy(lightWebhook = endpoint)
-        lightStatus = LightStatus(if (endpoint.isEmpty()) "未填写 webhook 地址" else "")
-        invalidateLight()
-        prefs.edit().putString(KEY_WEBHOOK, endpoint).remove(KEY_LIGHT_TOLD)
-            .saveUnlinks(if (settings.lightSync) pending - endpoint else pending)
-        syncLightSettings()
+    private fun writeLightSettings(current: AppSettings, next: AppSettings): Boolean {
+        val editor = prefs.edit()
+        val undo = prefs.edit()
+        if (current.lightSync != next.lightSync) {
+            editor.putBoolean(KEY_LIGHT, next.lightSync)
+            if (prefs.contains(KEY_LIGHT)) undo.putBoolean(KEY_LIGHT, current.lightSync) else undo.remove(KEY_LIGHT)
+        }
+        if (current.lightWebhook != next.lightWebhook) {
+            editor.putString(KEY_WEBHOOK, next.lightWebhook)
+            undo.putString(KEY_WEBHOOK, prefs.getString(KEY_WEBHOOK, null))
+        }
+        if (current.lightBindId != next.lightBindId) {
+            editor.putString(KEY_BIND_ID, next.lightBindId)
+            undo.putString(KEY_BIND_ID, prefs.getString(KEY_BIND_ID, null))
+        }
+        if (current.lightWebhook != next.lightWebhook || current.lightBindId != next.lightBindId) {
+            editor.remove(KEY_LIGHT_TOLD)
+            undo.putString(KEY_LIGHT_TOLD, prefs.getString(KEY_LIGHT_TOLD, null))
+        }
+        if (current.lightSync != next.lightSync || current.lightWebhook != next.lightWebhook) {
+            var pending = pendingUnlinks
+            if (current.lightSync && lightEndpoint(current.lightWebhook) != null) pending += current.lightWebhook
+            if (next.lightSync) pending -= next.lightWebhook
+            editor.saveUnlinks(pending)
+            undo.putStringSet(KEY_UNLINK, prefs.getStringSet(KEY_UNLINK, null))
+            if (prefs.contains(KEY_UNLINK_RETRY)) undo.putLong(KEY_UNLINK_RETRY, prefs.getLong(KEY_UNLINK_RETRY, 0L))
+            else undo.remove(KEY_UNLINK_RETRY)
+        }
+        if (editor.commit()) return true
+        undo.apply()
+        return false
     }
 
     // HA 只下发未来 24 小时的日出。手机直连写入的星期计划会持续重复，需独立核对。
@@ -817,17 +870,6 @@ object Store {
         putStringSet(KEY_UNLINK, pending)
         if (pending.isEmpty()) remove(KEY_UNLINK_RETRY)
         else putLong(KEY_UNLINK_RETRY, System.currentTimeMillis() + Duration.ofDays(1).toMillis())
-        apply()
-    }
-
-    /** [bindId] 已经过 [LightProtocol.normalizeBindId]，空 = 清掉。 */
-    fun setLightBindId(bindId: String) {
-        if (settings.lightBindId == bindId) return
-        invalidateLight()
-        settings = settings.copy(lightBindId = bindId)
-        lightStatus = LightStatus("")
-        prefs.edit().putString(KEY_BIND_ID, bindId).remove(KEY_LIGHT_TOLD).apply()
-        syncLightSettings()
     }
 
     // ─────────────────────────── 鸟鸣库 ───────────────────────────
