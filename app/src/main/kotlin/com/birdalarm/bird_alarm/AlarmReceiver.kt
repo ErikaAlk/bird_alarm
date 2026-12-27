@@ -22,6 +22,11 @@ class AlarmReceiver : BroadcastReceiver() {
         val snooze = if (legacy) snoozeAt in 1..now else intent.getBooleanExtra(EXTRA_SNOOZE, false)
         val expected = if (snooze) snoozeAt else regularAt
         val at = if (legacy) expected else intent.getLongExtra(EXTRA_TRIGGER_AT, 0L)
+        // 到点后系统可能仍未投递贪睡广播。只要这一轮还在等待，就允许从通知结束。
+        if (snooze && intent.action == ACTION_CANCEL_UPCOMING) {
+            if (at > 0L && at == snoozeAt) cancelSnooze(context)
+            return
+        }
         if (!matchesAlarm(at, expected, now, countdown = intent.action != null)) return
         when (intent.action) {
             ACTION_PRE_ALARM -> {
@@ -29,13 +34,11 @@ class AlarmReceiver : BroadcastReceiver() {
                 return
             }
             ACTION_CANCEL_UPCOMING -> {
-                if (snooze) cancelSnooze(context) else {
-                    val ids = AlarmControl.groupAt(context, at)
-                    val requested = intent.data?.getQueryParameters("alarm").orEmpty().toSet()
-                    if (requested != ids) return
-                    cancelUpcoming(context, at, ids)
-                    if (readUpcomingTriggers(context).size <= 3) refreshQueue(context)
-                }
+                val ids = AlarmControl.groupAt(context, at)
+                val requested = intent.data?.getQueryParameters("alarm").orEmpty().toSet()
+                if (requested != ids) return
+                cancelUpcoming(context, at, ids)
+                if (readUpcomingTriggers(context).size <= 3) refreshQueue(context)
                 return
             }
             null -> Unit
