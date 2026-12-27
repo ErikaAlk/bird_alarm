@@ -6,6 +6,22 @@ import org.junit.Test
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
     @Test
+    fun `音库保留同名录音并阻止重复和内置编号覆盖文件`() {
+        val first = BirdSound("local-1", "清晨", "", "", "用户上传")
+        val second = first.copy(id = "local-2")
+        val sounds = listOf(first, second)
+        assertEquals(sounds, BirdSound.savedLibrary(BirdSound.listToJson(sounds)))
+        for (records in listOf(listOf(first, first), listOf(first.copy(id = " ")), BirdAlarmAssets.starters.take(1))) {
+            val raw = BirdSound.listToJson(records)
+            assertEquals(records, BirdSound.listFromJson(raw))
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BirdSound.savedLibrary(raw) }
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            BirdSound.savedLibrary("""[{"id":null}]""")
+        }
+    }
+
+    @Test
     fun `备份前录音路径变成目录时可以在空目录恢复缺失条目`() {
         val root = java.io.File("build/recording-directory-test").apply { mkdirs() }
         val source = java.io.File(root, "source/files/bird_sounds/bird.m4a").apply { mkdirs() }

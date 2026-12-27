@@ -59,7 +59,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。测试倒计时持有最多 11 秒的局部唤醒锁，取消、开始响铃或服务销毁时释放。
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
-    已保存的音库无法解析时进入只读状态，保留原始偏好值与引擎响铃列表，禁止新增录音、替换或下载。
+    加载自定义音库与导出备份使用 `BirdSound.savedLibrary`，编号必须非空、唯一且不能使用内置前缀。恢复旧备份时先逐条迁移路径。已保存的音库无法解析时进入只读状态，保留原始偏好值与引擎响铃列表，禁止新增录音、替换或下载。
     音库变更和本地文件检查共用 `libraryLock`。在后台确认 `commit()` 成功后再更新界面、响铃列表和成功提示。写入失败恢复偏好内存值，仅移除本次发布的新文件。
   - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
     下载进度通知由系统在最后一次更新一分钟后清除。接收和转码期间由当前任务定期续期，普通进程冷启动只清理本应用下载渠道遗留的常驻进度通知。

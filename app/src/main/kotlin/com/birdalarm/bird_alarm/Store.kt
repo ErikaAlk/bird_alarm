@@ -203,7 +203,7 @@ object Store {
                 .onFailure { alarmsReadOnly = true }
         }
         val savedLibrary = prefs.getString(KEY_LIBRARY, null)?.let { raw ->
-            runCatching { BirdSound.listFromJson(raw) }
+            runCatching { BirdSound.savedLibrary(raw) }
         }
         libraryReadOnly = savedLibrary?.isFailure == true
         savedLibrary?.onSuccess { library = BirdAlarmAssets.starters + it }
