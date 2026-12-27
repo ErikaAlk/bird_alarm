@@ -77,7 +77,7 @@ data class BirdAlarm(
         }
 
         fun fromJson(json: JSONObject): BirdAlarm = BirdAlarm(
-            id = json.getString("id"),
+            id = json.recordId(),
             time = LocalTime.of(json.optInt("hour", 7), json.optInt("minute", 0)),
             repeatDays = json.optJSONArray("repeatDays")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() }.orEmpty(),
             rule = parseRule(json),
@@ -101,9 +101,23 @@ data class BirdAlarm(
             else -> if (json.optBoolean("useChinaWorkdays", false)) RepeatRule.ChinaWorkdays else RepeatRule.Weekdays
         }
 
-        fun listFromJson(raw: String): List<BirdAlarm> = JSONArray(raw).let { a -> (0 until a.length()).map { fromJson(a.getJSONObject(it)) } }
+        fun listFromJson(raw: String): List<BirdAlarm> {
+            val records = JSONArray(raw)
+            val ids = HashSet<String>()
+            return List(records.length()) { index ->
+                val alarm = fromJson(records.getJSONObject(index))
+                require(ids.add(alarm.id)) { "闹钟编号重复" }
+                alarm
+            }
+        }
         fun listToJson(alarms: List<BirdAlarm>): String = JSONArray(alarms.map { it.toJson() }).toString()
     }
+}
+
+private fun JSONObject.recordId(): String {
+    val value = get("id")
+    require(value is String || value is Number) { "记录编号无效" }
+    return value.toString().also { require(it.isNotBlank()) { "记录编号为空" } }
 }
 
 /** 一条鸟鸣。内置的有 [assetPath]，下载 / 导入的有 [localPath]，只加进音库没下载的只有 [url]。 */

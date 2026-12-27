@@ -15,6 +15,14 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `闹钟编号保留旧数字并拒绝空值和重复值`() {
+        assertEquals(listOf("123", "abc"), BirdAlarm.listFromJson("""[{"id":123},{"id":"abc"}]""").map { it.id })
+        for (raw in listOf("""[{"id":123},{"id":"123"}]""", """[{"id":null}]""", """[{"id":" "}]""")) {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { BirdAlarm.listFromJson(raw) }
+        }
+    }
+
+    @Test
     fun `节假日缓存缺失满七天或手机时间调早后需要刷新`() {
         val now = LocalDateTime.of(2026, 12, 27, 10, 0).epochMillis()
         val week = 7 * 86_400_000L
