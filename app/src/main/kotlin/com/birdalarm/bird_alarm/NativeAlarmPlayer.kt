@@ -59,8 +59,7 @@ object NativeAlarmPlayer {
     fun isPlaying(): Boolean = player?.isPlaying == true
     fun isPlayingOrRecovering(): Boolean = restart != null || isPlaying()
 
-    // 渐响时长（秒）；0 = 关闭渐响，一上来就是满音量。由设置页（Store.syncSoundSettings）
-    // 写进同一份 prefs，响铃那一刻读。
+    // 首次解锁前也能读取渐响秒数。0 表示直接按设定音量播放。
     fun fadeInSeconds(context: Context): Int =
         nativePrefs(context)
             .getInt("fade_in_seconds", 0)

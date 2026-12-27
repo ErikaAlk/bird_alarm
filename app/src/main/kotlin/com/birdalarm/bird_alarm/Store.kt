@@ -216,7 +216,7 @@ object Store {
             restoreRegular(app, now)
         }
         if (!libraryReadOnly) updateSoundPool()
-        AlarmControl.saveFadeIn(app, settings.fadeInSeconds)
+        AlarmControl.editFadeIn(app, settings.fadeInSeconds).apply()
         scope.launch {
             val today = LocalDate.now()
             withContext(Dispatchers.IO) { ChinaHolidayData.loadCache(kv, today) }
@@ -784,19 +784,53 @@ object Store {
         prefs.edit().putString(KEY_THEME, mode.key).apply()
     }
 
-    fun setFadeIn(seconds: Int) {
-        val previous = settings.fadeInSeconds
-        val editor = prefs.edit().putLong(KEY_FADE, seconds.toLong())
-        if (seconds == 0 && previous > 0) editor.putInt(KEY_LAST_FADE, previous)
-        editor.apply()
-        settings = settings.copy(fadeInSeconds = seconds)
-        AlarmControl.saveFadeIn(app, seconds)
-    }
+    fun setFadeIn(seconds: Int) = changeFade { seconds }
 
     /** 重新打开渐响时还是上次选的时长。 */
-    fun setFadeInEnabled(enabled: Boolean) {
-        if (enabled == (settings.fadeInSeconds > 0)) return
-        setFadeIn(if (enabled) prefs.getInt(KEY_LAST_FADE, 30) else 0)
+    fun setFadeInEnabled(enabled: Boolean) = changeFade { previous ->
+        when {
+            !enabled -> 0
+            previous > 0 -> previous
+            else -> prefs.getInt(KEY_LAST_FADE, 30)
+        }
+    }
+
+    private val fadeEditLock = Mutex()
+
+    private fun changeFade(select: (Int) -> Int) {
+        scope.launch {
+            fadeEditLock.withLock {
+                val previous = settings.fadeInSeconds
+                val seconds = select(previous)
+                if (previous == seconds) return@withLock
+                val error = withContext(Dispatchers.IO) {
+                    recordWriteLock.withLock { writeFade(previous, seconds) }
+                }
+                if (error == null) settings = settings.copy(fadeInSeconds = seconds)
+                else toast(error)
+            }
+        }
+    }
+
+    private fun writeFade(previous: Int, seconds: Int): String? {
+        val failure = "无法保存渐响设置，请检查设备存储空间"
+        val editor = prefs.edit().putLong(KEY_FADE, seconds.toLong())
+        val undo = prefs.edit()
+        if (prefs.contains(KEY_FADE)) undo.putLong(KEY_FADE, previous.toLong()) else undo.remove(KEY_FADE)
+        if (seconds == 0 && previous > 0) {
+            editor.putInt(KEY_LAST_FADE, previous)
+            if (prefs.contains(KEY_LAST_FADE)) undo.putInt(KEY_LAST_FADE, prefs.getInt(KEY_LAST_FADE, 30))
+            else undo.remove(KEY_LAST_FADE)
+        }
+        if (!editor.commit()) {
+            undo.apply()
+            return failure
+        }
+        // 首次解锁前由响铃服务读取独立副本。任一写入失败都要恢复进程内已改变的值。
+        val original = NativeAlarmPlayer.fadeInSeconds(app)
+        if (AlarmControl.editFadeIn(app, seconds).commit()) return null
+        AlarmControl.editFadeIn(app, original).apply()
+        return if (undo.commit()) failure else "渐响设置未能完整保存，请释放存储空间后重新设置"
     }
 
     suspend fun setApiKey(key: String): Boolean = withContext(NonCancellable) {
