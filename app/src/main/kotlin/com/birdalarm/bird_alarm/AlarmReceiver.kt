@@ -68,14 +68,16 @@ class AlarmReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         wakeLock.acquire(30_000)
 
-        NativeAlarmPlayer.start(context)
+        // 先确定鸟鸣供响铃页显示。后台广播阶段申请音频焦点会被系统拒绝。
+        NativeAlarmPlayer.ensureRingingAsset(context)
 
         try {
             val soundIntent = Intent(context, AlarmSoundService::class.java)
                 .setAction(AlarmSoundService.ACTION_RING)
-            context.startForegroundService(soundIntent)
+                .setData(ringActionUri(context))
+            checkNotNull(context.startForegroundService(soundIntent))
         } catch (_: Exception) {
-            // 前台服务启动失败时，上面的 NativeAlarmPlayer 已作为兜底在响铃。
+            NativeAlarmPlayer.start(context)
         }
 
         // 响铃通知统一由 AlarmSoundService 负责（含全屏意图 + 关闭/贪睡动作），这里不再
