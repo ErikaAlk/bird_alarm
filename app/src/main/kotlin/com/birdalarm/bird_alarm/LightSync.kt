@@ -48,7 +48,7 @@ class LightSyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!Store.needsLightSync(context)) return
         // 先排好下一次：这一轮中途进程被杀，也不会从此不再复查
-        LightSync.schedule(context, Duration.ofHours(1))
+        LightSync.schedule(context, Store.nextLightCheck(context))
         context.startForegroundService(Intent(context, LightSyncService::class.java))
     }
 }
