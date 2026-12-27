@@ -106,7 +106,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 课表规则与 HA 光闹钟
 
-同刻的多个闹钟只推送一次亮灯时刻，按有效来源中最大的提前量计算。正式响铃和贪睡的来源顺序保持不变。
+同刻的多个闹钟只推送一次亮灯时刻。选择仍能执行的最大提前量，保留同组已开始的日出。蓝牙接管时按当前时间重算。正式响铃和贪睡的来源顺序保持不变。
 
 - **「课表」规则**（`RepeatRule.ClassSchedule`）是一个闹钟两个时间：早八那天响 `time`，其余工作日响 `noEarlyTime`，休息日不响。用户明确要求合成一个闹钟，别拆回去。
   某天几点响统一走 `BirdAlarm.timeOn(date)`。

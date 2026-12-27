@@ -505,7 +505,7 @@ object Store {
             lightStatus = LightStatus(if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code")
             LightSync.schedule(app, LIGHT_RETRY)
         } else {
-            val delay = pushDirect(times, force, revision)
+            val delay = pushDirect(force, revision)
             if (revision == lightRevision) LightSync.schedule(app, delay)
         }
     }
@@ -546,7 +546,7 @@ object Store {
         times.filter { now - it in 0 until LIGHT_GLOW_MINUTES * 60_000L }.maxOrNull()?.plus(LIGHT_GLOW_MINUTES * 60_000L)
 
     /** HA 离线时用蓝牙直接设置光闹钟，返回多久之后再复查。 */
-    private suspend fun pushDirect(instants: List<Long>, force: Boolean, revision: Long): Duration {
+    private suspend fun pushDirect(force: Boolean, revision: Long): Duration {
         val millis = System.currentTimeMillis()
         val now = millisToLocal(millis)
         val hhmm = now.toLocalTime().hhmm()
@@ -556,12 +556,12 @@ object Store {
             return LIGHT_RECHECK
         }
         // 等待 HA 回应期间可能跨过候选时刻。只有之前已推送的时刻才可能正在亮灯。
-        val valid = validLightTimes(instants, lightTold, millis)
-        glowEnd(valid, millis)?.let { end ->
+        val told = lightTold
+        glowEnd(told, millis)?.let { end ->
             lightStatus = LightStatus("$hhmm HA 离线，日出结束后用蓝牙设置")
             return Duration.ofMillis(end - millis).plusMinutes(1)
         }
-        val pending = valid.filter { it > millis }
+        val pending = upcomingLightTimes(alarms, skipped(), told, millis)
         val times = pending.map(::millisToLocal)
         val plan = lightPlan(times, now)
         if (plan is LightPlan.Glowing) {

@@ -337,8 +337,12 @@ internal fun upcomingLightTimes(
     alarms: List<BirdAlarm>, skip: Map<Long, Set<String>>, told: List<Long>, now: Long,
 ): List<Long> {
     val groups = upcomingGroups(alarms, millisToLocal(now), skip, nowMillis = now)
-    val earliest = groups.map { (time, group) -> time to group.maxBy { it.lightLeadMinutes } }
-    return lightTimes(earliest, told, now)
+    val active = validLightTimes(emptyList(), told, now)
+    val starts = groups.mapNotNull { (time, group) ->
+        val options = lightStartTimes(group.map { time to it })
+        if (options.any { it in active }) null else options.firstOrNull { it > now }
+    }
+    return active + starts.distinct().sorted()
 }
 
 /**
