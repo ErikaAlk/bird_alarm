@@ -132,11 +132,12 @@ data class BirdSound(
     val assetPath: String? = null,
     // 每次回到前台重新检查，文件可用性不写入备份。
     val localMissing: Boolean = false,
+    val localBytes: Long? = null,
 ) {
     val playable: Boolean get() = !localMissing && (!url.isNullOrEmpty() || localPath != null || assetPath != null)
     internal fun checkLocalFile(): BirdSound {
         val path = localPath ?: return this
-        val missing = !readableRecording(path)
+        val missing = !readableRecording(path, localBytes)
         return if (missing == localMissing) this else copy(localMissing = missing)
     }
     val builtIn: Boolean get() = id.startsWith("starter-")
@@ -149,6 +150,7 @@ data class BirdSound(
         .apply {
             url?.let { put("url", it) }
             localPath?.let { put("localPath", it) }
+            localBytes?.let { put("localBytes", it) }
             assetPath?.let { put("assetPath", it) }
         }
 
@@ -163,6 +165,7 @@ data class BirdSound(
             source = json.optStringOrNull("source") ?: "本地",
             url = json.optStringOrNull("url"),
             localPath = json.optStringOrNull("localPath"),
+            localBytes = json.optLong("localBytes").takeIf { it > 0 },
             assetPath = json.optStringOrNull("assetPath"),
         )
 

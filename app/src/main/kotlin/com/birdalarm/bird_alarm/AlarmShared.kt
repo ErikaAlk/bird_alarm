@@ -444,8 +444,18 @@ object AlarmControl {
 
     internal const val FAILED_RECORDINGS = "failed_recordings"
 
-    fun saveSoundPool(context: Context, pool: List<Pair<String, String>>, failed: Set<String>) {
+    internal const val SOUND_SIZES = "sound_sizes"
+
+    fun saveSoundPool(context: Context, library: List<BirdSound>) {
+        val failed = library.mapNotNullTo(mutableSetOf()) { if (it.localMissing) it.localPath else null }
+        val sizes = org.json.JSONObject()
+        val pool = library.mapNotNull { sound ->
+            val ref = sound.nativeRef ?: return@mapNotNull null
+            sound.localBytes?.let { sizes.put(ref, it) }
+            ref to sound.cnName
+        }
         val editor = nativePrefs(context).edit()
+        if (sizes.length() == 0) editor.remove(SOUND_SIZES) else editor.putString(SOUND_SIZES, sizes.toString())
         if (failed.isEmpty()) editor.remove(FAILED_RECORDINGS)
         else editor.putStringSet(FAILED_RECORDINGS, failed)
         if (pool.isEmpty()) {
