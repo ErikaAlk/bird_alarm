@@ -1,5 +1,6 @@
 package com.birdalarm.bird_alarm.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import click.erikaalk.coloroskit.CoText
 import click.erikaalk.coloroskit.coThemeColor
 import click.erikaalk.coloroskit.components.CoBarAction
@@ -53,6 +55,7 @@ import click.erikaalk.coloroskit.components.CoCard
 import click.erikaalk.coloroskit.components.CoCardPosition
 import click.erikaalk.coloroskit.components.CoCardRow
 import click.erikaalk.coloroskit.components.CoEmptyState
+import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
 import click.erikaalk.coloroskit.components.CoNumberPicker
 import click.erikaalk.coloroskit.components.CoPanelTitleBar
@@ -61,11 +64,15 @@ import click.erikaalk.coloroskit.components.CoSeekBar
 import click.erikaalk.coloroskit.components.CoSegmentedButton
 import click.erikaalk.coloroskit.components.CoSwitch
 import click.erikaalk.coloroskit.components.CoTextField
+import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
+import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.BirdAlarm
+import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.RepeatRule
 import com.birdalarm.bird_alarm.Store
+import com.birdalarm.bird_alarm.nextRingStatus
 import com.birdalarm.bird_alarm.hhmm
 import com.birdalarm.bird_alarm.repeatText
 import com.birdalarm.bird_alarm.weekdayShort
@@ -99,9 +106,30 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
             }
         }
     }
-    val status by rememberRingStatus()
+    val activity = LocalActivity.current ?: return
+    var canSchedule by remember(activity) { mutableStateOf(Permissions.canSchedule(activity)) }
+    LifecycleResumeEffect(activity) {
+        canSchedule = Permissions.canSchedule(activity)
+        onPauseOrDispose { }
+    }
     BirdPage("闹钟", bottomExtra = bottomExtra) {
-        item(key = "status") { StatusLine(status) }
+        item(key = "status") {
+            val remaining by rememberRingRemaining()
+            if (!canSchedule && (remaining != null || alarms.any { it.enabled })) {
+                CardGroup {
+                    row { position ->
+                        CoListItem(
+                            "精确闹钟权限未开启", position, summary = "开启后才能安排响铃",
+                            trailing = CoTrailing.Status("去开启"),
+                            onClick = { Permissions.open(activity, AlarmPermission.ExactAlarm) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(AlarmCardGap))
+            } else {
+                StatusLine(nextRingStatus(remaining))
+            }
+        }
         if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         items(alarms, key = { it.id }) { alarm ->
             AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit)
