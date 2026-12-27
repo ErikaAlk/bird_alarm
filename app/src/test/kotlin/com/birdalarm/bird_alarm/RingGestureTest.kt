@@ -20,6 +20,15 @@ class RingGestureTest {
     }
 
     @Test
+    fun `未播放的服务和上一轮服务不能终止新一轮响铃`() {
+        val asset = "sounds/cuculus_canorus.m4a"
+        assertFalse(matchesRingingRound(0, 0, asset))
+        assertFalse(matchesRingingRound(0, 2000, asset))
+        assertFalse(matchesRingingRound(1999, 2000, asset))
+        assertTrue(matchesRingingRound(2000, 2000, asset))
+    }
+
+    @Test
     fun `短滑后停住再松手不使用先前的甩动速度`() {
         assertEquals(Swipe.None, swipeOutcome(-70f, -1200f, heldMillis = 500))
         assertEquals(Swipe.None, swipeOutcome(70f, 1200f, heldMillis = 500))
