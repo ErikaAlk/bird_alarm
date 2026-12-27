@@ -12,6 +12,36 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 
+/** 一个应用进程共用一个实例。首次处理录音时清理上一进程留下的工作文件。 */
+internal class AudioWorkspace(cache: File) {
+    private val directory = File(cache, "audio-work")
+    private val initialized by lazy {
+        java.nio.file.Files.createDirectories(directory.toPath())
+        java.nio.file.Files.newDirectoryStream(directory.toPath()).use { entries ->
+            for (file in entries) {
+                if (java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    java.nio.file.Files.deleteIfExists(file)
+                }
+            }
+        }
+        directory
+    }
+
+    fun directory(): File = initialized.also {
+        if (!it.isDirectory) java.nio.file.Files.createDirectories(it.toPath())
+    }
+}
+
+/** 下载完成后到转码启动之前也可能出错，原始文件始终由下载任务清理。 */
+internal inline fun <T> withAudioSource(directory: File, use: (File) -> T): T {
+    val source = File.createTempFile("source-", ".mp3", directory)
+    try {
+        return use(source)
+    } finally {
+        java.nio.file.Files.deleteIfExists(source.toPath())
+    }
+}
+
 /**
  * 下载的鸟鸣转成 AAC（m4a）并放大 [gain] 倍：xeno-canto 的录音普遍偏小声，当闹钟不够响。
  * 很耗时，**必须在后台线程调**（Flutter 版曾在主线程转码，下载时整个界面卡死）。
@@ -66,16 +96,21 @@ object AudioTranscoder {
         try {
             decoder.configure(format, null, null, 0)
             decoder.start()
-            decodeFrames(decoder, extractor, gain, output)
-            val decoded = decoder.outputFormat
-            return DecodedAudio(decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE), decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+            return decodeFrames(decoder, extractor, gain, output, inputPath, format)
         } finally {
             decoder.release()
         }
     }
 
-    private fun decodeFrames(decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream) {
+    private fun decodeFrames(
+        decoder: MediaCodec, extractor: MediaExtractor, gain: Float, output: OutputStream,
+        inputPath: String, inputFormat: MediaFormat,
+    ): DecodedAudio {
         val bufferInfo = MediaCodec.BufferInfo()
+        var decoded: DecodedAudio? = null
+        var formatChanged = true
+        var inputBytes = 0L
+        var lastSampleUs = 0L
 
         var inputDone = false
         var outputDone = false
@@ -86,9 +121,8 @@ object AudioTranscoder {
                 val inputBufferIndex = decoder.dequeueInputBuffer(0)
                 if (inputBufferIndex >= 0) {
                     fed = true
-                    val inputBuffer = decoder.getInputBuffer(inputBufferIndex)
-                    val sampleSize =
-                        if (inputBuffer == null) -1 else extractor.readSampleData(inputBuffer, 0)
+                    val inputBuffer = checkNotNull(decoder.getInputBuffer(inputBufferIndex)) { "无法读取录音数据" }
+                    val sampleSize = extractor.readSampleData(inputBuffer, 0)
                     if (sampleSize < 0) {
                         decoder.queueInputBuffer(
                             inputBufferIndex,
@@ -99,11 +133,13 @@ object AudioTranscoder {
                         )
                         inputDone = true
                     } else {
+                        inputBytes += sampleSize
+                        lastSampleUs = extractor.sampleTime
                         decoder.queueInputBuffer(
                             inputBufferIndex,
                             0,
                             sampleSize,
-                            extractor.sampleTime,
+                            lastSampleUs,
                             0
                         )
                         extractor.advance()
@@ -114,17 +150,25 @@ object AudioTranscoder {
             // 还能送入下一帧时立即继续，只有输入已满或结束后才阻塞等待输出。
             when (val outputBufferIndex = decoder.dequeueOutputBuffer(bufferInfo, if (fed) 0 else 10_000)) {
                 MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    val format = decoder.outputFormat
-                    check(!format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
-                        format.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_16BIT) {
-                        "不支持此录音的采样格式"
-                    }
-                }
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> formatChanged = true
                 else -> {
                     if (outputBufferIndex >= 0) {
-                        val outputBuffer = decoder.getOutputBuffer(outputBufferIndex)
-                        if (outputBuffer != null && bufferInfo.size > 0) {
+                        if (bufferInfo.size > 0) {
+                            if (formatChanged) {
+                                val format = decoder.getOutputFormat(outputBufferIndex)
+                                check(!format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
+                                    format.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_16BIT) {
+                                    "不支持此录音的采样格式"
+                                }
+                                val current = DecodedAudio(format.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                                    format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                                check(decoded == null || decoded == current) {
+                                    "录音中途改变了采样率或声道数，请选择其他录音"
+                                }
+                                decoded = current
+                                formatChanged = false
+                            }
+                            val outputBuffer = checkNotNull(decoder.getOutputBuffer(outputBufferIndex)) { "无法读取解码后的录音" }
                             outputBuffer.position(bufferInfo.offset)
                             outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
                             if (chunk.size < bufferInfo.size) chunk = ByteArray(bufferInfo.size)
@@ -141,6 +185,42 @@ object AudioTranscoder {
             }
         }
 
+        val result = checkNotNull(decoded) { "录音中没有可播放的内容" }
+        if (extractor.trackCount == 1 && inputFormat.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_MPEG &&
+            inputFormat.containsKey(MediaFormat.KEY_DURATION) && inputFormat.getLong(MediaFormat.KEY_DURATION) - lastSampleUs > 1_000_000L) {
+            checkMp3Tail(File(inputPath), inputBytes, inputFormat)
+        }
+        return result
+    }
+
+    // Android 可能在采样率变化处提前报告结束。可变码率录音的时长是估算值，单凭时长无法确定漏读。
+    private fun checkMp3Tail(file: File, consumed: Long, format: MediaFormat) {
+        val remaining = file.length() - consumed
+        if (remaining < 16_384L) return
+        val metadata = android.media.MediaMetadataRetriever()
+        val artwork = try {
+            metadata.setDataSource(file.path)
+            metadata.embeddedPicture?.size ?: 0
+        } finally {
+            metadata.release()
+        }
+        if (remaining - artwork < 16_384L) return
+        val offset = consumed + artwork + (remaining - artwork) / 2
+        val tail = MediaExtractor()
+        try {
+            file.inputStream().use { tail.setDataSource(it.fd, offset, file.length() - offset) }
+            if (tail.trackCount != 1) return
+            val other = tail.getTrackFormat(0)
+            if (other.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_MPEG) return
+            tail.selectTrack(0)
+            if (tail.sampleTime < 0 || !tail.advance() || !tail.advance()) return
+            check(other.getInteger(MediaFormat.KEY_SAMPLE_RATE) == format.getInteger(MediaFormat.KEY_SAMPLE_RATE) &&
+                other.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)) {
+                "录音中途改变了采样率或声道数，请选择其他录音"
+            }
+        } finally {
+            tail.release()
+        }
     }
 
     private fun amplifyPcm16(bytes: ByteArray, size: Int, gain: Float) {

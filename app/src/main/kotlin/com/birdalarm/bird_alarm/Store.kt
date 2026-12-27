@@ -788,10 +788,13 @@ object Store {
         persistLibrary()
     }
 
+    private val audioWorkspace by lazy { AudioWorkspace(app.cacheDir) }
+
     /** 导入本地音频：拷一份进 App 私有目录（选择器给的 content:// 过后可能就读不到了）。 */
     fun importAudio(uri: Uri, replacingId: String? = null) = scope.launch {
         if (replacingId != null && replacingId in downloads) return@launch
         if (replacingId != null) downloads = downloads + (replacingId to null)
+        var failure = "无法读取所选文件，请重新选择"
         try {
             val previous = replacingId?.let { id ->
                 checkNotNull(library.firstOrNull { it.id == id && id.startsWith("local-") && it.localPath != null }) {
@@ -804,13 +807,17 @@ object Store {
                 val id = "local-${java.util.UUID.randomUUID()}"
                 val ext = display.substringAfterLast('.', "").takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) }
                 val file = File(soundsDir(), if (ext != null) "$id.$ext" else id)
-                val pending = File.createTempFile("import-", ".part", app.cacheDir)
+                val pending = File.createTempFile("import-", ".part", audioWorkspace.directory())
                 try {
                     checkNotNull(app.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
                         .use { input -> pending.outputStream().use { input.copyTo(it) } }
                     if (previous != null) {
                         check(!readableRecording(checkNotNull(previous.localPath))) { "原录音已恢复，可以直接试听" }
                     }
+                    check(pending.length() > 0L) { "所选文件为空，请选择有内容的录音" }
+                    failure = "录音不完整或格式不受支持，请选择可播放的音频"
+                    validateAudio(pending)
+                    failure = "无法保存录音，请检查设备存储空间"
                     publishAudio(pending, file)
                 } finally {
                     pending.delete()
@@ -824,7 +831,7 @@ object Store {
             }
             toast("已导入“${sound.cnName}”")
         } catch (e: Exception) {
-            toast("导入失败：${e.userMessage()}")
+            toast("导入失败：${e.audioMessage(failure)}")
         } finally {
             if (replacingId != null) downloads = downloads - replacingId
         }
@@ -948,27 +955,30 @@ object Store {
         val title = "正在下载“${sound.cnName}”"
         val notifier = DownloadNotifier(app)
         notifier.update(title, "正在接收鸟鸣音频", -1)
+        var localFailure: String? = "无法创建临时文件，请检查设备存储空间"
         try {
-            val raw = File(app.cacheDir, safeFileName(sound.id) + ".mp3")
             var lastPercent = -1
             var lastAt = 0L
-            withContext(Dispatchers.IO) {
-                Http.download(url, raw) { done, total ->
-                    if (total <= 0) return@download
-                    val percent = (done * 100 / total).toInt()
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
-                        lastPercent = percent
-                        lastAt = now
-                        scope.launch { progress(percent / 100f) }
-                        notifier.update(title, "$percent%", percent)
+            val path = withContext(Dispatchers.IO) {
+                withAudioSource(audioWorkspace.directory()) { raw ->
+                    localFailure = null
+                    Http.download(url, raw) { done, total ->
+                        if (total <= 0) return@download
+                        val percent = (done * 100 / total).toInt()
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
+                            lastPercent = percent
+                            lastAt = now
+                            scope.launch { progress(percent / 100f) }
+                            notifier.update(title, "$percent%", percent)
+                        }
                     }
+                    localFailure = "无法转码或保存录音，请检查文件格式和设备存储空间"
+                    withContext(Dispatchers.Main) { progress(null) }
+                    notifier.update(title, "正在转码为闹钟音频…", -1)
+                    prepareRecording(raw, sound.id)
                 }
             }
-            // 转码没有可读进度：进度环转圈，通知也如实写在做什么
-            progress(null)
-            notifier.update(title, "正在转码为闹钟音频…", -1)
-            val path = withContext(Dispatchers.IO) { prepareRecording(raw, sound.id) }
             val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
             if (previewing == sound.id) stopPreview()
@@ -977,12 +987,23 @@ object Store {
             notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
             toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
-            notifier.finish("鸟鸣下载失败", "${sound.cnName}：${e.xenoMessage()}")
-            toast("下载失败：${e.xenoMessage()}")
+            val reason = e.audioMessage(localFailure)
+            notifier.finish("鸟鸣下载失败", "${sound.cnName}：$reason")
+            toast("下载失败：$reason")
         }
     }
 
-    private fun publishAudio(source: File, destination: File): String {
+    private fun Throwable.audioMessage(failure: String?): String = when {
+        generateSequence(this) { it.cause }.any {
+            it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
+        } -> "设备存储空间不足，请清理后重试"
+        failure == null -> xenoMessage()
+        this is SecurityException -> "没有读取权限，请重新选择文件"
+        this is IOException || this is IllegalArgumentException -> failure
+        else -> userMessage()
+    }
+
+    private fun validateAudio(source: File) {
         val probe = MediaPlayer()
         try {
             probe.setDataSource(source.path)
@@ -992,12 +1013,15 @@ object Store {
         } finally {
             probe.release()
         }
+    }
+
+    private fun publishAudio(source: File, destination: File): String {
         java.nio.file.Files.move(source.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
         return destination.path
     }
 
     private fun prepareRecording(source: File, id: String): String {
-        val target = File.createTempFile("recording-", ".m4a", app.cacheDir)
+        val target = File.createTempFile("recording-", ".m4a", source.parentFile)
         try {
             AudioTranscoder.transcode(source.path, target.path, 2.5f)
             val directory = soundsDir()
@@ -1005,9 +1029,9 @@ object Store {
             val destination = File(directory, "$name.m4a")
             // 原路径可能被目录或无法读取的旧文件占用。保留它，校验新录音后再切换音库记录。
             val file = if (destination.exists()) File(directory, "$name-${java.util.UUID.randomUUID()}.m4a") else destination
+            validateAudio(target)
             return publishAudio(target, file)
         } finally {
-            source.delete()
             target.delete()
         }
     }

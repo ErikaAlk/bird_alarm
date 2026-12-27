@@ -6,6 +6,43 @@ import org.junit.Test
 /** 响铃抽鸟：下载的鸟鸣读不到（重启后还没解锁）时只从内置的里抽，不能抽到它再退成系统铃声。 */
 class RingPoolTest {
     @Test
+    fun `新进程清理遗留录音且同进程的其他任务不受影响`() {
+        val cache = java.io.File("build/audio-work-test").apply { mkdirs() }
+        val recording = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")
+        val workspace = AudioWorkspace(cache)
+        val first = java.io.File.createTempFile("import-", ".part", workspace.directory())
+        recording.copyTo(first, overwrite = true)
+        val second = java.io.File.createTempFile("source-", ".mp3", workspace.directory())
+        assertEquals(recording.length(), first.length())
+        val other = java.io.File.createTempFile("other-", ".part", cache)
+        try {
+            val next = AudioWorkspace(cache)
+            assertEquals(first.parentFile, next.directory())
+            assertEquals(false, first.exists())
+            assertEquals(false, second.exists())
+            assertEquals(true, other.exists())
+        } finally {
+            other.delete()
+        }
+    }
+
+    @Test
+    fun `创建转码目标失败也会清理原始音频`() {
+        val directory = java.io.File("build/audio-source-test").apply { mkdirs() }
+        val recording = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")
+        lateinit var source: java.io.File
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            withAudioSource(directory) { file ->
+                source = file
+                recording.copyTo(file, overwrite = true)
+                assertEquals(recording.length(), file.length())
+                java.io.File.createTempFile("recording-", ".m4a", file)
+            }
+        }
+        assertEquals(false, source.exists())
+    }
+
+    @Test
     fun `丢失的录音保留路径且不会继续提供试听`() {
         val original = BirdSound("xc-1-local", "大杜鹃", "", "", "下载", localPath = "/no/such/dir/xc-1.m4a")
         val missing = original.checkLocalFile()
