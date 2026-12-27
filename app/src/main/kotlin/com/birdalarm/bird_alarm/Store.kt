@@ -106,6 +106,8 @@ object Store {
 
     var alarms by mutableStateOf<List<BirdAlarm>>(emptyList())
         private set
+    var alarmsReadOnly by mutableStateOf(false)
+        private set
     var library by mutableStateOf(BirdAlarmAssets.starters)
         private set
     var libraryReadOnly by mutableStateOf(false)
@@ -186,8 +188,13 @@ object Store {
         migrateFromFlutter()
         settings = readSettings()
         val storedAlarms = prefs.getString(KEY_ALARMS, null)
-        alarms = storedAlarms?.let { runCatching { BirdAlarm.listFromJson(it) }.getOrNull() }
-            ?: initialAlarms(save = storedAlarms == null)
+        if (storedAlarms == null) {
+            alarms = initialAlarms()
+        } else {
+            runCatching { BirdAlarm.listFromJson(storedAlarms) }
+                .onSuccess { alarms = it }
+                .onFailure { alarmsReadOnly = true }
+        }
         val savedLibrary = prefs.getString(KEY_LIBRARY, null)?.let { raw ->
             runCatching { BirdSound.listFromJson(raw) }
         }
@@ -225,13 +232,13 @@ object Store {
         }
     }
 
-    private fun initialAlarms(save: Boolean): List<BirdAlarm> {
+    private fun initialAlarms(): List<BirdAlarm> {
         // 旧版在首次编辑前只把默认闹钟的 ID 写进了引擎。
         val engine = nativePrefs(app)
         val active = engine.getString(AlarmControl.ACTIVE_ID, null)
         val sources = JSONObject(engine.getString(AlarmControl.SOURCES, "{}")!!)
         val initial = listOf(BirdAlarm.initial(active, sources, System.currentTimeMillis()))
-        if (save) prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(initial)).apply()
+        prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(initial)).apply()
         return initial
     }
 
@@ -288,18 +295,21 @@ object Store {
     // ─────────────────────────── 闹钟 ───────────────────────────
 
     fun saveAlarm(alarm: BirdAlarm) {
+        check(!alarmsReadOnly)
         val previous = alarms.find { it.id == alarm.id }
         alarms = if (previous != null) alarms.map { if (it.id == alarm.id) alarm else it } else alarms + alarm
         persistAlarms(previous)
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
+        check(!alarmsReadOnly)
         val previous = alarms.find { it.id == id }
         alarms = alarms.map { if (it.id == id) it.copy(enabled = enabled) else it }
         persistAlarms(previous)
     }
 
     fun deleteAlarm(id: String) {
+        check(!alarmsReadOnly)
         val previous = alarms.find { it.id == id }
         alarms = alarms.filterNot { it.id == id }
         persistAlarms(previous)
@@ -326,7 +336,8 @@ object Store {
 
     /** 下一次响铃（界面显示用）。 */
     fun nextRingRemaining(millis: Long): Duration? {
-        val regular = nextEnabledOccurrence(alarms, millisToLocal(millis), skipped(), afterMillis = millis)?.first?.epochMillis()
+        val regular = if (alarmsReadOnly) readUpcomingTriggers(app).firstOrNull { it > millis }
+            else nextEnabledOccurrence(alarms, millisToLocal(millis), skipped(), afterMillis = millis)?.first?.epochMillis()
         val snooze = nativePrefs(app).getLong(AlarmSoundService.SNOOZE_UNTIL, 0L)
             .takeIf { it > millis }
         return listOfNotNull(regular, snooze).minOrNull()?.let { Duration.ofMillis(it - millis) }
@@ -370,6 +381,8 @@ object Store {
         refill: Boolean = false,
         clockChanged: Boolean = false,
     ) = syncLock.withLock {
+        // 无法重算时，让引擎按已有队列继续响铃和续排。
+        if (alarmsReadOnly) return@withLock
         calendarReady.await()
         val today = LocalDate.now()
         val yearChanged = scheduledYear != today.year
@@ -506,6 +519,10 @@ object Store {
             return@withLock
         }
         if (!linked) return@withLock
+        if (alarmsReadOnly) {
+            lightStatus = LightStatus("闹钟记录无法读取，已暂停更新亮灯时间")
+            return@withLock
+        }
         if (AlarmControl.ringingAsset(app) != null) {
             LightSync.schedule(app, LIGHT_RETRY)
             return@withLock

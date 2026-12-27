@@ -126,11 +126,15 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(AlarmCardGap))
-            } else {
+            } else if (remaining != null || !Store.alarmsReadOnly) {
                 StatusLine(nextRingStatus(remaining))
             }
         }
-        if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
+        if (Store.alarmsReadOnly) {
+            item(key = "alarmError") {
+                Footer("闹钟记录无法读取，已安排的闹钟仍可能响铃。请在“设置”的“云端备份”中恢复完整备份。")
+            }
+        } else if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         items(alarms, key = { it.id }) { alarm ->
             AlarmCard(alarm, switchLabels.getValue(alarm.id), onEdit)
             Spacer(Modifier.height(AlarmCardGap))

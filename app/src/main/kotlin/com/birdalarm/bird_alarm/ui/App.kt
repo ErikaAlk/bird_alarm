@@ -99,7 +99,7 @@ fun BirdAlarmApp() {
             CoFloatingButton(
                 onClick = { editing = "" },
                 modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = CoTokens.List.cardMarginH, bottom = FabBottom),
-                visible = route == null && pager.targetPage == Tab.Alarms.ordinal,
+                visible = route == null && pager.targetPage == Tab.Alarms.ordinal && !Store.alarmsReadOnly,
                 contentDescription = "新建闹钟",
             )
             CoFloatingNavigationBar(
@@ -110,7 +110,7 @@ fun BirdAlarmApp() {
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             CoSnackBarHost(Store.snackbar, Modifier.align(Alignment.BottomCenter))
-            editing?.let { id ->
+            editing?.takeUnless { Store.alarmsReadOnly }?.let { id ->
                 AlarmEditorSheet(
                     existing = Store.alarms.firstOrNull { it.id == id },
                     onDismiss = { editing = null },
