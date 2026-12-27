@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,6 +72,7 @@ import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.pickDailyBird
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 
 private val L = CoTokens.List
@@ -196,10 +198,21 @@ private fun DailyBirdCard(bird: BirdName) {
     var attempt by remember(bird.sci) { mutableIntStateOf(0) }
     val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
     val height = with(LocalDensity.current) { 190.dp.roundToPx() }
-    val photo by produceState<PhotoState>(PhotoState.Loading, bird.sci, attempt, width to height) {
-        value = PhotoState.Loading
+    val retry = attempt
+    val source by key(bird.sci, retry) {
+        produceState<Pair<PhotoResult, File?>?>(null) {
+            value = withContext(Dispatchers.IO) { Store.loadPhoto(bird.sci, forceRefresh = retry > 0) }
+        }
+    }
+    // 分屏调整只需按新尺寸解码，重试请求只在点按时发起一次。
+    val loaded = source
+    val photo by produceState<PhotoState>(PhotoState.Loading, loaded, width, height) {
+        if (loaded == null) {
+            value = PhotoState.Loading
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
-            val (result: PhotoResult, file) = Store.loadPhoto(bird.sci, forceRefresh = attempt > 0)
+            val (result, file) = loaded
             val bitmap = file?.let {
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(it.path, options)
