@@ -265,28 +265,38 @@ object Store {
     // ─────────────────────────── 闹钟 ───────────────────────────
 
     fun saveAlarm(alarm: BirdAlarm) {
-        alarms = if (alarms.any { it.id == alarm.id }) alarms.map { if (it.id == alarm.id) alarm else it } else alarms + alarm
-        persistAlarms()
+        val previous = alarms.find { it.id == alarm.id }
+        alarms = if (previous != null) alarms.map { if (it.id == alarm.id) alarm else it } else alarms + alarm
+        persistAlarms(previous)
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
+        val previous = alarms.find { it.id == id }
         alarms = alarms.map { if (it.id == id) it.copy(enabled = enabled) else it }
-        persistAlarms()
+        persistAlarms(previous)
     }
 
     fun deleteAlarm(id: String) {
+        val previous = alarms.find { it.id == id }
         alarms = alarms.filterNot { it.id == id }
-        persistAlarms()
+        persistAlarms(previous)
     }
 
-    private fun persistAlarms() {
+    private fun persistAlarms(previous: BirdAlarm?) {
         lightRevision++
         val source = nativePrefs(app).getString(AlarmControl.ACTIVE_ID, null)
         if (source != null && AlarmControl.snoozePending(app) && alarms.none { it.id == source && it.enabled }) {
             cancelSnooze(app)
         }
         prefs.edit().putString(KEY_ALARMS, BirdAlarm.listToJson(alarms)).apply()
-        sync()
+        // 课表读取期间也可能收到响铃广播。立即移除用户刚取消的时刻，保留其他闹钟的原排程。
+        if (previous?.enabled == true) {
+            AlarmControl.removeCancelledTimes(app, previous, alarms.find { it.id == previous.id })
+        }
+        scope.launch {
+            syncNow(refill = true)
+            pushLight()
+        }
     }
 
     /** 下一次响铃（界面显示用）。 */
@@ -302,7 +312,7 @@ object Store {
     private fun skipped() = AlarmControl.skippedTriggers(app)
 
     /** 把接下来几次响铃交给原生引擎，再推给光闹钟。 */
-    fun sync() {
+    private fun sync() {
         scope.launch {
             syncNow()
             pushLight()
@@ -337,20 +347,23 @@ object Store {
         calendarReady.await()
         if (!refreshSchedule() && onlyIfChanged) return@withLock
         // 下面这些判断要放在最后一个挂起点之后：等课表的时候可能刚好响铃、贪睡。
-        // 响铃中不重排：重排会补发「已守护」通知，没有启用的闹钟时还会把正在进行的这一轮撤掉。响完再排。
+        // 编辑或补足队列时若已开始响铃，仍要更新后续正式闹钟。
         // 直接看引擎的状态：后台复查时没有 Activity 在监听，ringingAsset 不会更新
         val ringing = AlarmControl.ringingAsset(app) != null
         if (!refill && ringing) return@withLock
         // 精确广播到点后可能仍在主线程队列里。后台刷新不得提前消费本轮。
         val now = System.currentTimeMillis()
         val first = readUpcomingTriggers(app).firstOrNull()
-        if (awaitingDelivery(first, now)) return@withLock
-        val upcoming = upcomingGroups(alarms, millisToLocal(now), skipped(), nowMillis = now)
-        if (upcoming.isEmpty()) {
+        val pending = first?.takeIf { awaitingDelivery(it, now) }
+        val sources = pending?.let { AlarmControl.pendingSources(app, it) }.orEmpty()
+        // 旧版未保存来源的广播仍需正常送达。
+        if (pending != null && sources.isEmpty()) return@withLock
+        val times = regularQueue(alarms, now, skipped(), pending, sources)
+        if (times.isEmpty()) {
             AlarmControl.cancelRegular(app)
         } else {
-            val times = upcoming.associate { (time, group) -> time.epochMillis() to group.mapTo(linkedSetOf()) { it.id } }
-            val arm = !ringing || clockChanged || first != times.keys.first()
+            val next = times.keys.first()
+            val arm = next != pending && (!ringing || clockChanged || first != next)
             AlarmControl.schedule(app, times, arm)
         }
     }

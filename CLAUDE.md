@@ -98,8 +98,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   响铃结束必须 `releaseAlarmWindow` 清掉它（`ringing_asset` 变空时自动调，退到后台时再兜一次）。**只清这两个 flag，绝不动 `setShowWhenLocked` / `setTurnScreenOn`**，
   并且原生还在响（`ringing_asset` 非空）就不释放。
 - 响铃开始时，页面（连同编辑面板、弹出菜单这些独立窗口）先拿出组合，否则会压在响铃页上面点不到。响铃中返回键不退出。
-- 响铃中 `Store.sync()` 不重排（会补发「已守护」通知，没有启用的闹钟时还会把这一轮撤掉）；一轮结束后重排，**有贪睡在等的那一轮不重排**：
-  没有启用的闹钟时重排走 `cancel()`，会把刚排好的贪睡（请求码 1005）一起撤掉。贪睡由 `AlarmSoundService.snooze()` 记下 `snooze_until`，
+- 正式闹钟到点后 60 秒内，若广播尚未送达，保留有效的原来源和已登记广播，重算后续时刻。等待读取课表期间若已开始响铃，用户编辑仍须更新后续正式队列。空队列只调用 `cancelRegular()`。
+  一轮结束后重排，有贪睡在等的那一轮不重排。贪睡由 `AlarmSoundService.snooze()` 记下 `snooze_until`，
   通知栏和响铃页上的贪睡都算；**它必须在 `NativeAlarmPlayer.stop()` 之前写**：`stop()` 清 `ringing_asset` 时，同在主线程的监听会被同步回调。
   撤贪睡一律走 `cancelSnooze()`（撤 1005 + 清 `snooze_until`）：只撤闹钟不清记录，界面会以为贪睡还在、下一轮响完跳过重排（例：贪睡中另一只闹钟响了又被关掉）。
 

@@ -15,6 +15,68 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `两个课表时间原本相同时只按当天适用的时间判断用户改动`() {
+        val original = alarm(RepeatRule.ClassSchedule).copy(noEarlyTime = LocalTime.of(7, 0))
+        val moveEarly = original.copy(time = LocalTime.of(8, 0))
+        val moveLate = original.copy(noEarlyTime = LocalTime.of(9, 0))
+        val early = ms(9, 28, 7, 0)
+        val late = ms(9, 29, 7, 0)
+        CadenceSchedule.update(monday, 2, listOf(ms(9, 28, 8, 30)), zone)
+        assertFalse(keepsOccurrence(original, moveEarly, early, zone))
+        assertTrue(keepsOccurrence(original, moveLate, early, zone))
+        assertTrue(keepsOccurrence(original, moveEarly, late, zone))
+        assertFalse(keepsOccurrence(original, moveLate, late, zone))
+    }
+
+    @Test
+    fun `到点后把工作日改成节假日立即取消工作日本轮`() {
+        val at = ms(9, 28, 7, 0)
+        val original = alarm(RepeatRule.ChinaWorkdays)
+        assertFalse(keepsOccurrence(original, original.copy(rule = RepeatRule.ChinaHolidays), at, zone))
+        assertFalse(keepsOccurrence(original, null, at, zone))
+        assertFalse(keepsOccurrence(original, original.copy(enabled = false), at, zone))
+        assertTrue(keepsOccurrence(original, original.copy(label = "早起"), at, zone))
+        val course = alarm(RepeatRule.ClassSchedule)
+        assertTrue(keepsOccurrence(course, course.copy(time = LocalTime.of(6, 0)), ms(9, 28, 8, 30), zone))
+    }
+
+    @Test
+    fun `到点后课表读取失败仍保留已排好的无早八闹钟`() {
+        val at = ms(9, 28, 8, 30)
+        val course = alarm(RepeatRule.ClassSchedule)
+        CadenceSchedule.update(monday, 0, null, zone)
+        assertEquals(LocalTime.of(7, 0), course.timeOn(monday))
+        val queue = regularQueue(listOf(course), at + 1000, emptyMap(), at, setOf("a"), zone)
+        assertEquals(setOf("a"), queue[at])
+        val moved = course.copy(noEarlyTime = LocalTime.of(9, 0))
+        assertFalse(at in regularQueue(listOf(moved), at + 1000, emptyMap(), at, setOf("a"), zone))
+    }
+
+    @Test
+    fun `等待广播时停用下一只闹钟会更新后续七次`() {
+        val at = LocalDateTime.of(2026, 12, 27, 9, 58).epochMillis()
+        val current = alarm(RepeatRule.Weekdays, LocalTime.of(9, 58))
+        val disabled = alarm(RepeatRule.Weekdays, LocalTime.of(7, 30), enabled = false, id = "b")
+        val queue = regularQueue(listOf(current, disabled), at + 450, emptyMap(), at, setOf("a"))
+        assertEquals(at, queue.keys.first())
+        assertEquals(8, queue.size)
+        assertTrue(queue.values.all { it == setOf("a") })
+    }
+
+    @Test
+    fun `等待广播时只保留同刻原来源并尊重原顺序`() {
+        val at = LocalDateTime.of(2026, 12, 27, 7, 0).epochMillis()
+        val a = alarm(RepeatRule.Weekdays)
+        val changed = a.copy(id = "b", time = LocalTime.of(7, 1))
+        val alarms = listOf(a, changed, a.copy(id = "c"), a.copy(id = "new"))
+        val queue = regularQueue(alarms, at + 450, emptyMap(), at, linkedSetOf("deleted", "c", "a", "b"))
+        assertEquals(listOf("c", "a"), queue.getValue(at).toList())
+        assertEquals(setOf("b"), queue[at + 60_000])
+        assertEquals(at + 60_000, regularQueue(listOf(changed), at + 450, emptyMap(), at, setOf("b")).keys.first())
+        assertTrue(regularQueue(emptyList(), at + 450, emptyMap(), at, setOf("a")).isEmpty())
+    }
+
+    @Test
     fun `贪睡恢复只沿用尚未到点且查看入口匹配的登记`() {
         val at = 10_000L
         assertTrue(keepRegisteredAlarm(at, at - 3000, at, true))
