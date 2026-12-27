@@ -12,6 +12,18 @@ import java.time.Duration
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
     @Test
+    fun `录音按名称搜索保留缺失条目并且只出现一次`() {
+        val exact = BirdSound("local-1", "Check", "Check", "", "用户上传", localMissing = true)
+        val partial = exact.copy(id = "local-2", cnName = "Check 2", enName = "Check 2")
+        val bird = BirdSound("starter-1", "大杜鹃", "Common Cuckoo", "Cuculus canorus", "内置")
+        val library = listOf(partial, bird, exact)
+        assertEquals(listOf(exact, partial) to listOf(bird), searchRecordings(" check ", library))
+        assertEquals(listOf(bird), searchRecordings("CANORUS", library).first)
+        assertEquals(listOf(bird), searchRecordings("cuckoo", library).first)
+        assertEquals(library, searchRecordings("  ", library).second)
+    }
+
+    @Test
     fun `完整鸟名优先于前面几十个部分匹配的鸟种`() {
         val data = org.json.JSONArray(java.io.File("src/main/assets/data/avilist_ioc_names.json").readText())
         val catalog = (0 until data.length()).map { index ->
