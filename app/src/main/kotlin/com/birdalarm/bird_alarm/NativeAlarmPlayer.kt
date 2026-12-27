@@ -174,7 +174,8 @@ object NativeAlarmPlayer {
             } catch (_: Exception) {
             }
             release()
-            context.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
+            // 通知操作传入 Service，必须用申请时的应用级 AudioManager 归还焦点。
+            context.applicationContext.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
         }
         player = null
         nativePrefs(context)
