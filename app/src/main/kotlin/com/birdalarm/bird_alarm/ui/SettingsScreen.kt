@@ -210,10 +210,8 @@ internal fun ApiKeySheet(required: Boolean = false, onDismiss: () -> Unit) {
         title = "xeno-canto API Key", initial = Store.settings.xenoApiKey, label = "API Key", secret = true,
         footer = "本地搜索鸟种无需密钥。在线查询录音时，请填写 xeno-canto.org 个人页面中的 API Key。",
         validate = { if (required && it.isBlank()) "请填写 API Key" else null },
-        onSave = {
-            Store.setApiKey(it)
-            null
-        }, onDismiss = onDismiss,
+        onSave = { if (Store.setApiKey(it)) null else "无法保存密钥，原设置未变，请检查设备存储空间" },
+        onDismiss = onDismiss,
     )
 }
 
