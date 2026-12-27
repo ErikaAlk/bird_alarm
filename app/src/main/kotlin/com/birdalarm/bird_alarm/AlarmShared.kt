@@ -342,7 +342,7 @@ object AlarmControl {
         if (AlarmSoundService.testAt != 0L || ringingAsset(context) != null) return
         val intent = Intent(context, AlarmSoundService::class.java)
             .setAction(AlarmSoundService.ACTION_ARM)
-            .putExtra(AlarmSoundService.EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis() + 10_000)
+            .putExtra(AlarmSoundService.EXTRA_TRIGGER_AT_MILLIS, android.os.SystemClock.elapsedRealtime() + TEST_DURATION)
         context.startForegroundService(intent)
     }
 
@@ -429,3 +429,8 @@ private fun ringActionUri(trigger: Long) = android.net.Uri.parse("birdalarm://ri
 
 internal fun matchesRingingRound(trigger: Long, current: Long, asset: String?): Boolean =
     asset != null && trigger > 0 && trigger == current
+
+internal const val TEST_DURATION = 10_000L
+
+internal fun canResumeTest(deadline: Long, elapsed: Long, snoozing: Boolean): Boolean =
+    !snoozing && deadline > 0 && deadline - elapsed in -TEST_DURATION..TEST_DURATION

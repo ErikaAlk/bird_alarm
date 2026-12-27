@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
@@ -23,12 +24,18 @@ class AlarmSoundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 系统重建仍在响铃的服务时，沿用本轮鸟鸣和通知操作标识。贪睡已登记时只等待下次广播。
-        if (intent == null) {
+        if (intent == null || intent.action == ACTION_CANCEL_TEST && armedRunnable == null) {
             if (NativeAlarmPlayer.restoreInterrupted(this)) {
                 ring(keepTrigger = true)
                 return START_STICKY
             }
             if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
+            val saved = nativePrefs(this).getLong(TEST_DEADLINE, 0L)
+            if (intent?.data != testUri(saved) && canResumeTest(saved, SystemClock.elapsedRealtime(), AlarmControl.snoozePending(this))) {
+                arm(saved)
+                return START_STICKY
+            }
+            clearTest()
         }
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_SNOOZE || intent?.action == ACTION_RING) {
             val current = intent.data == ringActionUri(this)
@@ -92,16 +99,18 @@ class AlarmSoundService : Service() {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
         testAt = 0L
+        nativePrefs(this).edit().remove(TEST_DEADLINE).apply()
     }
 
     private fun arm(triggerAtMillis: Long) {
         testAt = triggerAtMillis
-        startForeground(NOTIFICATION_ID, buildNotification(isRinging = false, triggerAtMillis = triggerAtMillis))
-        val delay = (triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+        nativePrefs(this).edit().putLong(TEST_DEADLINE, triggerAtMillis).apply()
+        val delay = (triggerAtMillis - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        startForeground(NOTIFICATION_ID, buildNotification(isRinging = false, triggerAtMillis = System.currentTimeMillis() + delay))
         armedRunnable = Runnable {
             if (AlarmControl.ringingAsset(this) == null) ring() else clearTest()
         }
-        handler.postDelayed(armedRunnable!!, delay)
+        handler.postDelayed(armedRunnable!!, (triggerAtMillis - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
     }
 
     private fun ring(keepTrigger: Boolean = false, wakeRequested: Boolean = false) {
@@ -235,7 +244,7 @@ class AlarmSoundService : Service() {
                     setUsesChronometer(true)
                     setChronometerCountDown(true)
                     val cancel = PendingIntent.getService(
-                        this@AlarmSoundService, 1019, cancelTestIntent(this@AlarmSoundService, triggerAtMillis),
+                        this@AlarmSoundService, 1019, cancelTestIntent(this@AlarmSoundService, testAt),
                         PendingIntent.FLAG_IMMUTABLE,
                     )
                     addAction(android.R.drawable.ic_menu_close_clear_cancel, "取消测试", cancel)
@@ -263,6 +272,7 @@ class AlarmSoundService : Service() {
         var testAt by mutableLongStateOf(0L)
             private set
         private const val ACTION_CANCEL_TEST = "com.birdalarm.bird_alarm.CANCEL_TEST"
+        private const val TEST_DEADLINE = "test_deadline_elapsed"
         private fun testUri(at: Long) = android.net.Uri.parse("birdalarm://test/$at")
         fun cancelTestIntent(context: android.content.Context, at: Long) =
             Intent(context, AlarmSoundService::class.java).setAction(ACTION_CANCEL_TEST).setData(testUri(at))

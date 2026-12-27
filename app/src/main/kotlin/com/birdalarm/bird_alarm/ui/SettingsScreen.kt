@@ -132,7 +132,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
                     val at = AlarmSoundService.testAt
                     val summary = if (at == 0L) "10 秒后响一次" else produceState("即将响铃", at) {
                         while (true) {
-                            val left = at - System.currentTimeMillis()
+                            val left = at - android.os.SystemClock.elapsedRealtime()
                             if (left <= 0) {
                                 value = "即将响铃"
                                 break
