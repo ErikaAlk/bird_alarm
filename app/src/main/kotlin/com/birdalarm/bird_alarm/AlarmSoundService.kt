@@ -19,9 +19,18 @@ class AlarmSoundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 系统重建仍在响铃的服务时，沿用本轮鸟鸣和通知操作标识。贪睡已登记时只等待下次广播。
+        if (intent == null) {
+            if (NativeAlarmPlayer.restoreInterrupted(this)) {
+                ring(resuming = true)
+                return START_STICKY
+            }
+            if (armedRunnable != null || NativeAlarmPlayer.isPlaying()) return START_STICKY
+        }
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_SNOOZE) {
             if (AlarmControl.ringingAsset(this) == null || intent.data != ringActionUri(this)) {
-                if (armedRunnable == null && AlarmControl.ringingAsset(this) == null) stopSelf(startId)
+                if (armedRunnable != null || AlarmControl.ringingAsset(this) != null) return START_STICKY
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
@@ -42,11 +51,10 @@ class AlarmSoundService : Service() {
             }
             ACTION_SNOOZE -> {
                 snooze()
-                return START_NOT_STICKY
+                return if (NativeAlarmPlayer.isPlaying()) START_STICKY else START_NOT_STICKY
             }
         }
-        // 走到这里通常是「系统杀掉服务后用 null intent 重启」(START_STICKY 重投)。
-        // 绝不把进程长期挂成「空转前台服务」——那会整夜空转耗电。满足前台契约后立刻自停。
+        // 没有正在响铃的记录，满足前台契约后立即停止。
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = false))
         stopSelf()
         return START_NOT_STICKY
@@ -67,7 +75,7 @@ class AlarmSoundService : Service() {
         handler.postDelayed(armedRunnable!!, delay)
     }
 
-    private fun ring() {
+    private fun ring(resuming: Boolean = false) {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
         val prefs = nativePrefs(this)
@@ -84,7 +92,7 @@ class AlarmSoundService : Service() {
         }
         prefs.edit()
             .putBoolean("launch_alarm", true)
-            .putLong("last_trigger_at", now)
+            .putLong("last_trigger_at", if (resuming) lastTrigger else now)
             .apply()
 
         val wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)

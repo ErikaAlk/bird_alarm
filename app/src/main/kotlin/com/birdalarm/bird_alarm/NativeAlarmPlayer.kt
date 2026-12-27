@@ -26,6 +26,22 @@ fun ringablePool(raw: String?, canRead: (String) -> Boolean = { path ->
 
 object NativeAlarmPlayer {
     private var player: MediaPlayer? = null
+    private var interruptedAsset: String? = null
+
+    fun onProcessStart(context: Context) {
+        val prefs = nativePrefs(context)
+        interruptedAsset = prefs.getString("ringing_asset", null)
+        prefs.edit().remove("ringing_asset").remove("launch_alarm").apply()
+    }
+
+    fun restoreInterrupted(context: Context): Boolean {
+        val asset = interruptedAsset ?: return false
+        interruptedAsset = null
+        val prefs = nativePrefs(context)
+        if (prefs.getLong(AlarmSoundService.SNOOZE_UNTIL, 0L) != 0L || prefs.contains("ringing_asset")) return false
+        prefs.edit().putString("ringing_asset", asset).apply()
+        return true
+    }
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -79,6 +95,7 @@ object NativeAlarmPlayer {
 
     // 决定本轮响铃的鸟鸣并持久化（若已决定则复用）。在建通知前调用，确保通知能显示正确鸟名。
     fun ensureRingingAsset(context: Context): String {
+        interruptedAsset = null
         val prefs = nativePrefs(context)
         prefs.getString("ringing_asset", null)?.let { return it }
         return ringablePool(prefs.getString("sound_pool", null)).random().also {
@@ -149,6 +166,7 @@ object NativeAlarmPlayer {
     }
 
     fun stop(context: Context) {
+        interruptedAsset = null
         cancelFade()
         player?.run {
             try {

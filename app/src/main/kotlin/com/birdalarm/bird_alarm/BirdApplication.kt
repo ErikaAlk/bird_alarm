@@ -64,9 +64,9 @@ class BirdApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 新进程没有正在播放的 MediaPlayer，清理上次异常退出留下的界面标记。
+        // 普通冷启动不显示无声响铃页。仅在系统重建响铃服务时取回上次播放的鸟鸣。
         if (!installed || !CloudBackup.current().isRecoveryProcess) {
-            nativePrefs(this).edit().remove("ringing_asset").remove("launch_alarm").apply()
+            NativeAlarmPlayer.onProcessStart(this)
         }
         if (getSystemService(UserManager::class.java).isUserUnlocked) initializeBackup()
     }
