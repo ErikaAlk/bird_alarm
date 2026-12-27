@@ -207,7 +207,12 @@ object Store {
             runCatching { BirdSound.savedLibrary(raw) }
         }
         libraryReadOnly = savedLibrary?.isFailure == true
-        savedLibrary?.onSuccess { library = BirdAlarmAssets.starters + it }
+        savedLibrary?.onSuccess { saved ->
+            val failed = nativePrefs(app).getStringSet(AlarmControl.FAILED_RECORDINGS, null).orEmpty()
+            library = BirdAlarmAssets.starters + saved.map { sound ->
+                if (sound.localPath in failed) sound.copy(localMissing = true) else sound
+            }
+        }
         ringingAsset = AlarmControl.ringingAsset(app)
         if (syncOnStart && ringingAsset == null) {
             val now = System.currentTimeMillis()
@@ -943,11 +948,16 @@ object Store {
     private var recordingCheck: kotlinx.coroutines.Job? = null
 
     private fun refreshRecordings() {
+        if (libraryReadOnly) return
         recordingCheck?.cancel()
         recordingCheck = scope.launch {
             libraryLock.withLock {
                 val snapshot = library
-                library = withContext(Dispatchers.IO) { snapshot.map { it.checkLocalFile() } }
+                val refreshed = withContext(Dispatchers.IO) { snapshot.map { it.recheckRecording() } }
+                if (refreshed != snapshot) {
+                    library = refreshed
+                    updateSoundPool()
+                }
             }
         }
     }
@@ -989,7 +999,37 @@ object Store {
     }
 
     private fun updateSoundPool() {
-        AlarmControl.saveSoundPool(app, library.mapNotNull { s -> s.nativeRef?.let { it to s.cnName } })
+        val failed = library.mapNotNullTo(mutableSetOf()) { if (it.localMissing) it.localPath else null }
+        val pool = library.mapNotNull { sound -> sound.nativeRef?.let { it to sound.cnName } }
+        AlarmControl.saveSoundPool(app, pool, failed)
+    }
+
+    // 只对曾经不可用的录音做播放器检查。文件重新出现时仍可能只有部分内容。
+    private fun BirdSound.recheckRecording(): BirdSound {
+        val path = localPath ?: return this
+        val checked = checkLocalFile()
+        if (!localMissing || checked.localMissing) return checked
+        val player = MediaPlayer.create(app, Uri.fromFile(File(path))) ?: return this
+        return try {
+            if (player.duration > 0 && player.trackInfo.any { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }) checked else this
+        } finally {
+            player.release()
+        }
+    }
+
+    private fun markFailedRecording(sound: BirdSound) {
+        val path = sound.localPath ?: return
+        if (libraryReadOnly) return
+        scope.launch {
+            libraryLock.withLock {
+                val checked = withContext(Dispatchers.IO) { sound.copy(localMissing = true).recheckRecording() }
+                if (!checked.localMissing) return@withLock
+                library = library.map {
+                    if (it.localPath == path) it.copy(localMissing = true) else it
+                }
+                updateSoundPool()
+            }
+        }
     }
 
     fun addSound(sound: BirdSound) {
@@ -1027,7 +1067,7 @@ object Store {
                     checkNotNull(app.contentResolver.openInputStream(uri)) { "无法读取所选文件" }
                         .use { input -> pending.outputStream().use { input.copyTo(it) } }
                     if (previous != null) {
-                        check(!readableRecording(checkNotNull(previous.localPath))) { "原录音已恢复，可以直接试听" }
+                        check(previous.recheckRecording().localMissing) { "原录音已恢复，可以直接试听" }
                     }
                     check(pending.length() > 0L) { "所选文件为空，请选择有内容的录音" }
                     failure = "录音不完整或格式不受支持，请选择可播放的音频"
@@ -1267,6 +1307,7 @@ object Store {
         }
         stopPreview()
         val player = MediaPlayer()
+        var prepared = false
         try {
             // 和响铃走同一个音量通道，试听多大声，闹钟就多大声
             player.setAudioAttributes(
@@ -1279,10 +1320,16 @@ object Store {
                 !sound.url.isNullOrEmpty() -> player.setDataSource(sound.url)
                 else -> throw IllegalStateException()
             }
-            player.setOnPreparedListener { if (preview === it) it.start() }
-            player.setOnErrorListener { mp, _, _ ->
+            player.setOnPreparedListener {
+                prepared = true
+                if (preview === it) it.start()
+            }
+            player.setOnErrorListener { mp, what, extra ->
                 if (preview === mp) {
                     stopPreview()
+                    if (!prepared && what != MediaPlayer.MEDIA_ERROR_SERVER_DIED && extra != MediaPlayer.MEDIA_ERROR_TIMED_OUT) {
+                        markFailedRecording(sound)
+                    }
                     toast("无法播放这条鸟鸣")
                 }
                 true
@@ -1291,8 +1338,9 @@ object Store {
             previewFromSearch = fromSearch
             previewing = sound.id
             player.prepareAsync()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             if (preview === player) stopPreview() else player.release()
+            if (e is IOException) markFailedRecording(sound)
             toast("无法播放这条鸟鸣")
         }
     }

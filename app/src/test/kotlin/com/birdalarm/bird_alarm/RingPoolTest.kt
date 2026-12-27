@@ -102,10 +102,12 @@ class RingPoolTest {
         val missing = original.checkLocalFile()
         assertEquals(false, missing.playable)
         assertEquals(true, missing.localMissing)
+        assertEquals(null, missing.nativeRef)
         assertEquals(original, BirdSound.fromJson(missing.toJson()))
         val real = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a")
         val restored = missing.copy(localPath = real.absolutePath).checkLocalFile()
         assertEquals(true, restored.playable)
+        assertEquals(real.absolutePath, restored.nativeRef)
         assertEquals(false, restored.localMissing)
     }
 

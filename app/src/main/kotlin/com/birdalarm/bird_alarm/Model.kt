@@ -142,7 +142,7 @@ data class BirdSound(
     val builtIn: Boolean get() = id.startsWith("starter-")
 
     /** 原生响铃引用它的路径：本机文件用绝对路径，内置的用 APK 里的 asset 路径。只能在线播放的不进抽取池。 */
-    val nativeRef: String? get() = localPath ?: assetPath
+    val nativeRef: String? get() = if (localMissing) null else localPath ?: assetPath
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("cnName", cnName).put("enName", enName).put("sciName", sciName).put("source", source)
