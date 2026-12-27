@@ -69,6 +69,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     搬完记 `moved_to_device_storage`，只搬一次（覆盖安装时 `MY_PACKAGE_REPLACED` 就会触发）。键：`ringing_asset`、`launch_alarm`、`upcoming_triggers`、`sound_pool`、`sound_names`、`skip_trigger_at`、`snooze_until`、`fade_in_seconds`。
 - **界面层**：
   - `Store.kt`：进程级单例，界面全部状态（Compose state）和业务：闹钟、音库、设置、下载、试听、光闹钟推送。`sync()` 把「接下来 8 次」交给引擎，再推给光闹钟（两把锁，推送慢不挡排闹钟）。
+    仅在偏好中没有闹钟记录时创建默认闹钟。记录解析失败时禁止改写、重算排程和更新亮灯时间，倒计时读取引擎尚未消费的队列。导出备份前检查闹钟记录。
     App 自己的数据在 prefs `bird_alarm_app`。
   - `Model.kt`：数据模型（JSON 与 Flutter 版同格式）和排程纯函数（`nextOccurrence`、`upcomingOccurrences`、`lightStartTimes`、`countdownText`…）。
   - `LightClock.kt`（光闹钟蓝牙帧、`lightPlan`，纯函数）、`LightClockLink.kt`（扫描、连接、写入、核对）、`LightSync.kt`（后台复查：系统闹钟 + 前台服务）。
