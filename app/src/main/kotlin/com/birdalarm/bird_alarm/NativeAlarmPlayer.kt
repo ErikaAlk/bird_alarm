@@ -10,19 +10,37 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import java.io.File
+import org.json.JSONObject
 
-internal fun readableRecording(path: String) = File(path).run { isFile && length() > 0 && canRead() }
+internal fun readableRecording(path: String, expectedBytes: Long? = null): Boolean {
+    val file = File(path)
+    if (!file.isFile || !file.canRead()) return false
+    val actual = file.length()
+    return actual > 0 && (expectedBytes == null || actual == expectedBytes)
+}
 
 /**
  * 响铃时能抽的鸟鸣：App 下发的完整音库（换行分隔，含下载到本机的），为空时回退内置 10 个。
  * 下载的在凭据加密存储里，手机重启后还没解锁时读不到（文件被删了也一样），这时只从内置的里抽，
  * 免得退成系统铃声、通知里的鸟名也对不上。
  */
-fun ringablePool(raw: String?, canRead: (String) -> Boolean = ::readableRecording): List<String> =
+fun ringablePool(raw: String?, sizes: JSONObject? = null): List<String> =
     raw?.split('\n')
-        ?.filter { it.isNotBlank() && (!it.startsWith("/") || canRead(it)) }
+        ?.filter { path ->
+            when {
+                path.isBlank() -> false
+                path.startsWith("/") || File(path).isAbsolute -> readableRecording(path, sizes?.optLong(path)?.takeIf { it > 0 })
+                else -> true
+            }
+        }
         ?.takeIf { it.isNotEmpty() }
         ?: BirdAlarmAssets.sounds
+
+internal fun ringablePool(context: Context): List<String> {
+    val prefs = nativePrefs(context)
+    val sizes = prefs.getString(AlarmControl.SOUND_SIZES, null)?.let(::JSONObject)
+    return ringablePool(prefs.getString("sound_pool", null), sizes)
+}
 
 object NativeAlarmPlayer {
     private var player: MediaPlayer? = null
@@ -101,7 +119,7 @@ object NativeAlarmPlayer {
         interruptedAsset = null
         val prefs = nativePrefs(context)
         prefs.getString("ringing_asset", null)?.let { return it }
-        return ringablePool(prefs.getString("sound_pool", null)).random().also {
+        return ringablePool(context).random().also {
             prefs.edit().putString("ringing_asset", it).apply()
         }
     }

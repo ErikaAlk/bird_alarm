@@ -117,23 +117,40 @@ class RingPoolTest {
         assertEquals(listOf(starter), ringablePool("$starter\n/"))
     }
 
-    private val downloaded = "/data/user/0/com.birdalarm.bird_alarm/files/bird_sounds/xc-1.m4a"
+    private val downloaded = java.io.File("src/main/assets/sounds/cuculus_canorus.m4a").absolutePath
     private val starter = "sounds/parus_cinereus.m4a"
 
     @Test
-    fun `解锁后下载的和内置的都能抽`() {
-        assertEquals(listOf(starter, downloaded), ringablePool("$starter\n$downloaded") { true })
+    fun `录音被截断后响铃和试听均排除该文件并保留其他录音`() {
+        val file = java.io.File("build/truncated-audio-test/local.m4a")
+        val source = java.io.File(downloaded)
+        source.copyTo(file, overwrite = true)
+        val sound = BirdSound("local-1", "杜鹃", "", "", "用户上传", localPath = file.absolutePath, localBytes = file.length())
+        val saved = BirdSound.savedLibrary(BirdSound.listToJson(listOf(sound))).single()
+        assertEquals(sound, saved)
+        val pool = "$starter\n${file.absolutePath}"
+        val sizes = org.json.JSONObject().put(file.absolutePath, file.length())
+        assertEquals(listOf(starter, file.absolutePath), ringablePool(pool, sizes))
+        source.inputStream().use { file.writeBytes(it.readNBytes(96)) }
+        assertEquals(false, saved.checkLocalFile().playable)
+        assertEquals(listOf(starter), ringablePool(pool, sizes))
+        source.copyTo(file, overwrite = true)
+        assertEquals(true, saved.checkLocalFile().playable)
+        assertEquals(listOf(starter, file.absolutePath), ringablePool(pool, sizes))
     }
 
     @Test
-    fun `解锁前跳过下载的`() {
-        assertEquals(listOf(starter), ringablePool("$starter\n$downloaded") { false })
+    fun `解锁后下载的和内置的都能抽`() {
+        assertEquals(listOf(starter, downloaded), ringablePool("$starter\n$downloaded"))
+    }
+
+    @Test
+    fun `本机文件不可读时保留内置鸟鸣`() {
+        assertEquals(listOf(starter), ringablePool("$starter\n/no/such/dir/xc-1.m4a"))
     }
 
     @Test
     fun `只剩下载的且读不到时退回内置`() {
-        assertEquals(BirdAlarmAssets.sounds, ringablePool(downloaded) { false })
-        // 默认按真实文件判断：不存在的路径读不到
         assertEquals(BirdAlarmAssets.sounds, ringablePool("/no/such/dir/xc-1.m4a"))
     }
 

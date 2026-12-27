@@ -999,9 +999,7 @@ object Store {
     }
 
     private fun updateSoundPool() {
-        val failed = library.mapNotNullTo(mutableSetOf()) { if (it.localMissing) it.localPath else null }
-        val pool = library.mapNotNull { sound -> sound.nativeRef?.let { it to sound.cnName } }
-        AlarmControl.saveSoundPool(app, pool, failed)
+        AlarmControl.saveSoundPool(app, library)
     }
 
     // 只对曾经不可用的录音做播放器检查。文件重新出现时仍可能只有部分内容。
@@ -1078,7 +1076,7 @@ object Store {
                     pending.delete()
                 }
                 val name = display.substringBeforeLast('.')
-                BirdSound(replacingId ?: id, name, name, "", "用户上传", localPath = file.absolutePath)
+                BirdSound(replacingId ?: id, name, name, "", "用户上传", localPath = file.absolutePath, localBytes = file.length())
             }
             val saved = changeLibrary(File(checkNotNull(sound.localPath))) { current ->
                 if (previous == null) current + sound else current.map { if (it.id == previous.id) sound else it }
@@ -1214,7 +1212,7 @@ object Store {
         try {
             var lastPercent = -1
             var lastAt = 0L
-            val path = withContext(Dispatchers.IO) {
+            val downloaded = withContext(Dispatchers.IO) {
                 withAudioSource(audioWorkspace.directory()) { raw ->
                     localFailure = null
                     Http.download(url, raw) { done, total ->
@@ -1231,12 +1229,13 @@ object Store {
                     localFailure = "无法转码或保存录音，请检查文件格式和设备存储空间"
                     withContext(Dispatchers.Main) { progress(null) }
                     notifier.update(title, "正在转码为闹钟音频…", -1)
-                    prepareRecording(raw, sound.id)
+                    val path = prepareRecording(raw, sound.id)
+                    sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null,
+                        localPath = path, localBytes = File(path).length())
                 }
             }
-            val downloaded = sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null, localPath = path)
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
-            val saved = changeLibrary(File(path)) { current ->
+            val saved = changeLibrary(File(checkNotNull(downloaded.localPath))) { current ->
                 current.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
             }
             check(saved) { LIBRARY_WRITE_ERROR }
