@@ -164,8 +164,8 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
     var days by rememberSaveable { mutableStateOf(existing?.repeatDays?.toList().orEmpty()) }
     var lead by rememberSaveable { mutableIntStateOf(existing?.lightLeadMinutes ?: BirdAlarm.DEFAULT_LIGHT_LEAD) }
     var label by rememberSaveable { mutableStateOf(existing?.label ?: BirdAlarm.DEFAULT_LABEL) }
-    val time = LocalTime.of(hour, minute)
-    val noEarlyTime = LocalTime.of(noEarlyHour, noEarlyMinute)
+    fun time() = LocalTime.of(hour, minute)
+    fun noEarlyTime() = LocalTime.of(noEarlyHour, noEarlyMinute)
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
@@ -176,13 +176,13 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
                 onSaved(
                     BirdAlarm(
                         id = existing?.id ?: "${System.currentTimeMillis() * 1000}",
-                        time = time,
+                        time = time(),
                         repeatDays = days.toSet(),
                         rule = rule,
                         enabled = existing?.enabled ?: true,
                         label = label.trim().ifEmpty { BirdAlarm.DEFAULT_LABEL },
                         lightLeadMinutes = lead,
-                        noEarlyTime = noEarlyTime,
+                        noEarlyTime = noEarlyTime(),
                     ),
                 )
                 close()
@@ -206,7 +206,7 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: (Bird
                     WeekdayPicker(days.toSet()) { days = it.sorted() }
                 }
                 Spacer(Modifier.height(L.paddingV))
-                RowText(metaText(listOf(ruleDetail(rule, days.toSet(), time, noEarlyTime))), maxLines = Int.MAX_VALUE)
+                RowText(metaText(listOf(ruleDetail(rule, days.toSet(), time(), noEarlyTime()))), maxLines = Int.MAX_VALUE)
             }
             if (Store.settings.lightSync) {
                 Spacer(Modifier.height(L.groupTop))
