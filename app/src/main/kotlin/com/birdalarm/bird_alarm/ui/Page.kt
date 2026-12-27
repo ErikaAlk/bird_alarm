@@ -231,12 +231,15 @@ internal fun rememberRingStatus(): State<String> {
 
 /** 当前时间，整分钟跳一次；页面不可见时停。 */
 @Composable
-fun rememberMinuteClock(): State<LocalDateTime> {
+fun rememberMinuteClock(): State<LocalDateTime> = rememberMinuteValue { LocalDateTime.now() }
+
+@Composable
+internal fun <T> rememberMinuteValue(read: () -> T): State<T> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(LocalDateTime.now(), Store.calendarVersion) {
+    return produceState(read(), Store.calendarVersion) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                value = LocalDateTime.now()
+                value = read()
                 delay(60_000 - System.currentTimeMillis() % 60_000 + 20)
             }
         }

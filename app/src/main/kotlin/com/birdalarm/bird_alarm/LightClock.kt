@@ -8,6 +8,14 @@ import java.time.ZoneId
 /** 灯开始亮之后这段时间内不改它的设置：日出最长持续 30 分钟，改时间会打断正在亮的日出。HA 侧用同一个值。 */
 const val LIGHT_GLOW_MINUTES = 40L
 
+internal data class LightStatus(val message: String, val times: List<Long>? = null) {
+    fun text(now: Long): String {
+        if (times == null) return message
+        val next = times.firstOrNull { it > now } ?: return "$message，暂无要亮灯的闹钟"
+        return "$message，下次亮灯 ${shortDateTime(millisToLocal(next), millisToLocal(now).toLocalDate())}"
+    }
+}
+
 internal fun directDeviceKey(bindId: String, endpoint: String): String =
     java.util.UUID.nameUUIDFromBytes("$bindId\n$endpoint".toByteArray()).toString()
 

@@ -12,6 +12,18 @@ import java.time.LocalTime
 /** 光闹钟的蓝牙帧和“该写成什么样”的计算。帧的样例来自 PROTOCOL.md 里实机收发过的数据。 */
 class LightClockTest {
     @Test
+    fun `相同推送记录跨午夜和亮灯时刻后显示下一次时间`() {
+        val first = at(28, 7, 0).epochMillis()
+        val second = at(29, 7, 0).epochMillis()
+        val status = LightStatus("23:55 已推送", listOf(first, second))
+        assertEquals("23:55 已推送，下次亮灯 明天 07:00", status.text(at(27, 23, 55).epochMillis()))
+        assertEquals("23:55 已推送，下次亮灯 今天 07:00", status.text(at(28, 0, 0).epochMillis()))
+        assertEquals("23:55 已推送，下次亮灯 明天 07:00", status.text(first))
+        assertEquals("23:55 已推送，暂无要亮灯的闹钟", status.text(second))
+        assertEquals("正在设置", LightStatus("正在设置").text(first))
+    }
+
+    @Test
     fun `清空地址后仅取消本机写给原绑定设备的日出`() {
         val pending = setOf("old", "other")
         val device = directDeviceKey("lamp", "old")
