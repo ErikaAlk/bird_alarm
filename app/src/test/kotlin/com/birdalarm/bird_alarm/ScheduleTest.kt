@@ -15,6 +15,15 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `贪睡与正式闹钟同时到期时广播顺序不改变来源`() {
+        assertEquals(1000L, regularTriggerForRing(false, 1000L, 1000L))
+        assertEquals(1000L, regularTriggerForRing(true, 1000L, 1000L))
+        assertEquals(1000L, regularTriggerForRing(true, 1000L, 1100L))
+        assertEquals(null, regularTriggerForRing(true, 1001L, 1000L))
+        assertEquals(null, regularTriggerForRing(true, 0L, 1000L))
+    }
+
+    @Test
     fun `跨夏令时的日出按实际分钟数提前`() {
         val zone = ZoneId.of("Europe/Berlin")
         val ring = LocalDateTime.of(2026, 3, 29, 3, 10)

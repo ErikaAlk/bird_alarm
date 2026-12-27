@@ -178,6 +178,10 @@ fun awaitingDelivery(first: Long?, now: Long): Boolean = first != null && first 
 fun matchesAlarm(at: Long, expected: Long, now: Long, countdown: Boolean): Boolean =
     at > 0 && at == expected && (if (countdown) at > now else at <= now)
 
+// 广播已通过来源校验。续排会移除所有到点的时刻，贪睡先送达时也要保留正式闹钟的来源。
+internal fun regularTriggerForRing(snooze: Boolean, regularAt: Long, now: Long): Long? =
+    regularAt.takeIf { !snooze || it in 1L..now }
+
 /** 所有启用的闹钟里最早的一次（严格晚于 [after]）。 */
 fun nextEnabledOccurrence(
     alarms: List<BirdAlarm>, after: LocalDateTime, skip: Set<LocalDateTime> = emptySet(),

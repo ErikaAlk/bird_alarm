@@ -47,8 +47,9 @@ class AlarmReceiver : BroadcastReceiver() {
             cancel(MainActivity.GUARD_NOTIFICATION_ID)
         }
 
-        val source = if (snooze) prefs.getString(AlarmControl.ACTIVE_ID, null) else
-            org.json.JSONObject(prefs.getString(AlarmControl.SOURCES, "{}")!!).optStringOrNull(at.toString())
+        val regularTrigger = regularTriggerForRing(snooze, regularAt, now)
+        val source = if (regularTrigger == null) prefs.getString(AlarmControl.ACTIVE_ID, null) else
+            org.json.JSONObject(prefs.getString(AlarmControl.SOURCES, "{}")!!).optStringOrNull(regularTrigger.toString())
         prefs.edit()
             .putString(AlarmControl.ACTIVE_ID, source)
             .putBoolean("launch_alarm", true)
@@ -89,7 +90,7 @@ class AlarmReceiver : BroadcastReceiver() {
         // （含响铃前倒计时，可提前关）。这样即便用户从通知关掉、或 App 在后台没机会同步，相近的
         // 下一个闹钟也不会漏排。精确闹钟不会提前触发，故 now 已 >= 本次时刻，filter{ it > now } 会排掉本次。
         armNextUpcoming(context, now)
-        if (!snooze && readUpcomingTriggers(context).size <= 3) refreshQueue(context)
+        if (regularTrigger != null && readUpcomingTriggers(context).size <= 3) refreshQueue(context)
     }
 
     private fun cancelThisAlarmRound(context: Context) {
