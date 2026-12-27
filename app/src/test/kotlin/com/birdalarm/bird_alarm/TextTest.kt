@@ -11,6 +11,24 @@ import java.time.Duration
 
 /** 「距离下次响铃还有多久」、重复规则文案、每日一鸟的挑选。都是纯函数。 */
 class TextTest {
+    @Test
+    fun `完整鸟名优先于前面几十个部分匹配的鸟种`() {
+        val data = org.json.JSONArray(java.io.File("src/main/assets/data/avilist_ioc_names.json").readText())
+        val catalog = (0 until data.length()).map { index ->
+            val item = data.getJSONObject(index)
+            BirdName(item.optString("sci"), item.optString("display"), item.optString("cn"), item.optString("en"))
+        }
+        assertEquals(emptyList<BirdName>(), filterNames("  ", catalog))
+        for (query in listOf("鹪鹩", "莺雀", "麻雀")) {
+            val result = filterNames(" $query ", catalog)
+            val target = catalog.first { it.cn == query }
+            assertEquals(target, result.first())
+            assertEquals(listOf(target) + catalog.filter { it != target && it.matches(query) }.take(29), result)
+            assertEquals(target, filterNames(target.sci.uppercase(), catalog).first())
+            assertEquals(target, filterNames(target.en.lowercase(), catalog).first())
+        }
+    }
+
     private val now = LocalDateTime.of(2026, 7, 26, 22, 0)
 
     @Test

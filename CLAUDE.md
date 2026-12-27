@@ -58,6 +58,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
   - `DownloadNotifier.kt`：下载进度通知（id=`1013`，Live Update）。`AudioTranscoder.kt` 在后台用缓存文件分块处理 PCM，转 m4a 并放大 2.5 倍。下载队列共用一个通知。导入和转码校验完成后，文件原子移动到音库。
+    下载进度通知由系统在最后一次更新一分钟后清除。接收和转码期间由当前任务定期续期，普通进程冷启动只清理本应用下载渠道遗留的常驻进度通知。
     应用进程共用一个 `AudioWorkspace`，仅在首次音频任务开始前清理 `cacheDir/audio-work` 内遗留的普通文件。正式音库和其他缓存独立保存。
     回到前台时，`Store.refreshRecordings` 在后台按响铃抽取条件检查本地文件。`BirdSound.localMissing` 仅保存在内存中。搜索结果允许重新下载失效的录音，新文件通过校验后再替换音库记录。
   - 引擎状态都在 prefs `bird_alarm_native`，**一律经 `nativePrefs(context)` 取**（`AlarmShared.kt`），别再直接 `getSharedPreferences(PREFS_NAME)`：
@@ -145,7 +146,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   manifest 里的 `VIBRATE` 权限必需。阈值别调小，也别改成单击 / 双击。`RingGestureTest` 守住这几条。
 - **每日一鸟的照片**（`BirdPhotos`）：先 iNaturalist（**必须带 `photo_license` 过滤**，票数最高的常是 All rights reserved），没有再退到 Wikimedia Commons 物种分类。
   「查失败」和「确实没有」必须分开：失败不写缓存、下次重试，「没有」记 7 天。图片自己下到本地再显示（能设超时、能重试）。**署名不能省**。
-- **鸟鸣库不放「不搜也显示的名录列表」**：名录一万多条，按顺序列前 30 条永远是那几只鸵鸟。`Store.filterNames` 搜索词为空返回空。
+- **鸟鸣库搜索**：`filterNames` 搜索词为空时返回空。完整名称优先，其余按名录顺序补足，最多展示 30 条。
 - xeno-canto 的 v3 查询接口要 API Key（401 / 403 时提示去设置里检查），录音文件本身（`/{id}/download`）不要 Key。
 - **星期格双击全选**：自己按时间戳判双击（单击零延迟），判「已全选则清空」要看**第一下之前**的选择。
 - **列表项别用左滑手势**：整页左右滑动要留给翻页。删除走长按卡片的菜单或编辑面板里的删除（闹钟随手能重建，DESIGN §11.4 不再二次确认）。

@@ -156,8 +156,28 @@ data class BirdSound(
 
 /** IOC / AviList 名录里的一种鸟。 */
 data class BirdName(val sci: String, val display: String, val cn: String, val en: String) {
+    fun matchesExactly(query: String): Boolean =
+        display.equals(query, true) || cn.equals(query, true) || en.equals(query, true) || sci.equals(query, true)
+
     fun matches(query: String): Boolean =
         display.contains(query, true) || cn.contains(query, true) || en.contains(query, true) || sci.contains(query, true)
+}
+
+internal fun filterNames(query: String, catalog: List<BirdName>): List<BirdName> {
+    val term = query.trim()
+    if (term.isEmpty()) return emptyList()
+    val limit = 30
+    val exact = mutableListOf<BirdName>()
+    val partial = mutableListOf<BirdName>()
+    for (bird in catalog) {
+        if (bird.matchesExactly(term)) {
+            exact += bird
+            if (exact.size == limit) return exact
+        } else if (partial.size < limit && bird.matches(term)) {
+            partial += bird
+        }
+    }
+    return exact + partial.take(limit - exact.size)
 }
 
 /** 缺这个键或值是 null 时返回 null（optString 会返回空串或 "null"）。 */

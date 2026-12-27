@@ -70,6 +70,7 @@ import com.birdalarm.bird_alarm.BirdSound
 import com.birdalarm.bird_alarm.PhotoResult
 import com.birdalarm.bird_alarm.PhotoStatus
 import com.birdalarm.bird_alarm.Store
+import com.birdalarm.bird_alarm.filterNames
 import com.birdalarm.bird_alarm.pickDailyBird
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,7 +86,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     val term = query.trim()
     val search by produceState<Pair<String, List<BirdName>>?>(null, term, names) {
         value = if (term.isEmpty() || names.isEmpty()) null
-        else term to withContext(Dispatchers.Default) { Store.filterNames(term, names) }
+        else term to withContext(Dispatchers.Default) { filterNames(term, names) }
     }
     val matches = search?.takeIf { it.first == term }?.second
     val results = matches.orEmpty()
@@ -111,7 +112,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
         bottomExtra = bottomExtra,
         actions = listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),
     ) {
-        // 搜索框放最上面。不输入就什么都不列（见 Store.filterNames）
+        // 搜索框放在最上面，输入后才显示名录。
         item(key = "search") {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
                 CoTextField(query, {
