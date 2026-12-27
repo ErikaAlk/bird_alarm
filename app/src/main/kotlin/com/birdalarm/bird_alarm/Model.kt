@@ -322,8 +322,11 @@ private fun countdownText(d: Duration): String {
 fun nextRingStatus(now: LocalDateTime, next: LocalDateTime?): String =
     nextRingStatus(next?.let { Duration.between(now, it) })
 
-fun nextRingStatus(remaining: Duration?): String =
-    remaining?.takeUnless { it.isNegative }?.let { "距离下次响铃还有 ${countdownText(it)}" } ?: "暂无启用的闹钟"
+fun nextRingStatus(remaining: Duration?): String = when {
+    remaining == null || remaining.isNegative -> "暂无启用的闹钟"
+    remaining.toMinutes() == 0L -> "距离下次响铃${countdownText(remaining)}"
+    else -> "距离下次响铃还有 ${countdownText(remaining)}"
+}
 
 private val weekdayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
