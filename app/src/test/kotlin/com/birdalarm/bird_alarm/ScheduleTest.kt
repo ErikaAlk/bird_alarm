@@ -15,6 +15,17 @@ import java.time.ZoneId
 /** 早八 / 无早八 / 节假日的判定、「课表」闹钟、排程与光闹钟时刻。 */
 class ScheduleTest {
     @Test
+    fun `重复星期允许旧存档缺省和空数组并拒绝类型错误及越界`() {
+        fun read(days: String) = BirdAlarm.listFromJson("""[{"id":"a","repeatDays":$days}]""").single()
+        assertTrue(BirdAlarm.fromJson(JSONObject("""{"id":"a"}""")).repeatDays.isEmpty())
+        assertTrue(read("[]").repeatDays.isEmpty())
+        assertEquals(setOf(1, 7), read("[7,1,7]").repeatDays)
+        for (invalid in listOf("null", "\"1,3\"", "[0]", "[1,8]", "[-1]", "[1.5]", "[\"1\"]", "[null]")) {
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { read(invalid) }
+        }
+    }
+
+    @Test
     fun `闹钟编号保留旧数字并拒绝空值和重复值`() {
         assertEquals(listOf("123", "abc"), BirdAlarm.listFromJson("""[{"id":123},{"id":"abc"}]""").map { it.id })
         for (raw in listOf("""[{"id":123},{"id":"123"}]""", """[{"id":null}]""", """[{"id":" "}]""")) {
