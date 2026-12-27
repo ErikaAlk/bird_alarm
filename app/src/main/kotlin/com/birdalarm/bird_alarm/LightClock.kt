@@ -1,5 +1,6 @@
 package com.birdalarm.bird_alarm
 
+import java.net.URI
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -15,6 +16,14 @@ internal data class LightStatus(val message: String, val times: List<Long>? = nu
         return "$message，下次亮灯 ${shortDateTime(millisToLocal(next), millisToLocal(now).toLocalDate())}"
     }
 }
+
+internal fun lightEndpoint(url: String) = runCatching { URI(url) }.getOrNull()
+    ?.takeIf { it.scheme?.lowercase() in listOf("http", "https") && !it.host.isNullOrEmpty() }
+    ?.takeIf { it.port == -1 || it.port in 1..65535 }
+
+internal fun lightEndpointError(value: String): String? =
+    if (value.isBlank() || lightEndpoint(value.trim()) != null) null
+    else "请填写完整的 HTTP 或 HTTPS 地址，端口范围为 1 至 65535"
 
 internal fun directDeviceKey(bindId: String, endpoint: String): String =
     java.util.UUID.nameUUIDFromBytes("$bindId\n$endpoint".toByteArray()).toString()

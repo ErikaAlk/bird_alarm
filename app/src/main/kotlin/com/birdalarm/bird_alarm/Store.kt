@@ -162,18 +162,18 @@ object Store {
         val record = saved.getString(KEY_DIRECT, null) ?: return null
         return pendingDirectEndpoint(
             saved.getBoolean(KEY_LIGHT, false), saved.getString(KEY_WEBHOOK, null).orEmpty(),
-            saved.getString(KEY_BIND_ID, null).orEmpty(), saved.getStringSet(KEY_UNLINK, null).orEmpty(),
+            saved.getString(KEY_BIND_ID, null).orEmpty(), saved.validUnlinks(),
             JSONObject(record).getString("device"),
         )
     }
 
     private fun unlinkDelay(saved: SharedPreferences) = unlinkRetryDelay(
-        saved.getStringSet(KEY_UNLINK, null).orEmpty(), saved.getLong(KEY_UNLINK_RETRY, 0L),
+        saved.validUnlinks(), saved.getLong(KEY_UNLINK_RETRY, 0L),
         System.currentTimeMillis(), pendingDirect(saved),
     )
 
-    private fun lightEndpoint(url: String) = runCatching { URI(url) }.getOrNull()
-        ?.takeIf { it.scheme in listOf("http", "https") && !it.host.isNullOrEmpty() }
+    private fun SharedPreferences.validUnlinks() =
+        getStringSet(KEY_UNLINK, null).orEmpty().filterTo(linkedSetOf()) { lightEndpoint(it) != null }
 
     fun init(context: Context, syncOnStart: Boolean = true) {
         if (initialized) return
@@ -439,7 +439,7 @@ object Store {
     /** 后台定时复查：HA 可能在推送成功之后才掉线，所以内容没变也重推一次。 */
     suspend fun recheckLight() = resync(force = true)
 
-    private val pendingUnlinks get() = prefs.getStringSet(KEY_UNLINK, emptySet()).orEmpty()
+    private val pendingUnlinks get() = prefs.validUnlinks()
 
     private suspend fun postLight(url: String, body: String): Int? = try {
         withContext(Dispatchers.IO) { Http.postJson(url, body) }
@@ -494,7 +494,7 @@ object Store {
         }
         if (uri == null) {
             lastLightPush = null
-            if (linked) lightStatus = LightStatus("未填写 webhook 地址")
+            if (linked) lightStatus = LightStatus(lightEndpointError(url) ?: "未填写 webhook 地址")
             return@withLock
         }
         if (!linked) return@withLock
