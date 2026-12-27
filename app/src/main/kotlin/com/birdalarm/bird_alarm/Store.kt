@@ -502,6 +502,8 @@ object Store {
         val online = withContext(Dispatchers.IO) { haOnline(uri) }
         if (revision != lightRevision) return@withLock
         if (online) {
+            // HA 恢复在线时可能已改过灯。下次转回蓝牙需要读回核对，即使计划没有变化。
+            lastDirect = null
             lightStatus = LightStatus(if (code == null) "$hhmm 推送失败，稍后自动重试" else "$hhmm 推送失败，HA 返回 $code")
             LightSync.schedule(app, LIGHT_RETRY)
         } else {
