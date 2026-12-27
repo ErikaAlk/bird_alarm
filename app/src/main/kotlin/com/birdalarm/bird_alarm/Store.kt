@@ -100,6 +100,7 @@ object Store {
     private val downloadLock = Mutex()
     /** 节假日缓存读完才算准备好，在那之前算出来的响铃时间可能不对。 */
     private val calendarReady = CompletableDeferred<Unit>()
+    private var holidayRefresh: Job? = null
 
     var alarms by mutableStateOf<List<BirdAlarm>>(emptyList())
         private set
@@ -198,10 +199,18 @@ object Store {
             calendarReady.complete(Unit)
             calendarVersion++
             if (syncOnStart) launch { resync() }
-            // 后台拉最新的节假日数据；有更新就按新数据重排
+        }
+        refreshHolidays()
+    }
+
+    private fun refreshHolidays() {
+        if (holidayRefresh?.isActive == true) return
+        holidayRefresh = scope.launch {
+            calendarReady.await()
             if (withContext(Dispatchers.IO) { ChinaHolidayData.refresh(kv, { Http.get(it, 8_000) }) }) {
                 calendarVersion++
-                resync()
+                syncNow(refill = true)
+                scope.launch { pushLight() }
             }
         }
     }
@@ -336,6 +345,7 @@ object Store {
     }
 
     suspend fun refreshRegularQueue(clockChanged: Boolean) {
+        refreshHolidays()
         if (clockChanged) {
             invalidateLight()
             onTimingChanged()
@@ -375,6 +385,7 @@ object Store {
     /** 从后台回到前台：课表可能在 Cadence 里改过（也可能刚授了读课表权限），变了就重排；没变也补推一次光闹钟。 */
     fun refreshOnResume() {
         if (!initialized) return
+        refreshHolidays()
         refreshRecordings()
         if (ringingAsset != null) return
         scope.launch {
