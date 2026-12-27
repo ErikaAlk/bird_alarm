@@ -136,6 +136,8 @@ class AlarmReceiver : BroadcastReceiver() {
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "响铃前的倒计时提醒"
+                // 倒计时和贪睡只显示剩余时间，避免在预定响铃前播放系统提示音。
+                setSound(null, null)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             notificationManager.createNotificationChannel(channel)
