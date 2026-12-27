@@ -99,6 +99,7 @@ object Store {
     val snackbar = CoSnackBarState()
     private val syncLock = Mutex()
     private val alarmEditLock = Mutex()
+    private val apiKeyEditLock = Mutex()
     private val recordWriteLock = Mutex()
     // 同一个启动过程可能触发补排、首次同步和回到前台，避免反复启动刚崩溃的课表进程。
     private var cadenceRetryAt = 0L
@@ -798,12 +799,15 @@ object Store {
         setFadeIn(if (enabled) prefs.getInt(KEY_LAST_FADE, 30) else 0)
     }
 
-    fun setApiKey(key: String) {
-        val value = key.trim()
-        if (value == settings.xenoApiKey) return
-        cancelSearch()
-        settings = settings.copy(xenoApiKey = value)
-        prefs.edit().putString(KEY_API, value).apply()
+    suspend fun setApiKey(key: String): Boolean = withContext(NonCancellable) {
+        apiKeyEditLock.withLock {
+            val value = key.trim()
+            if (value == settings.xenoApiKey) return@withLock true
+            if (!writeRecords(KEY_API) { value }) return@withLock false
+            cancelSearch()
+            settings = settings.copy(xenoApiKey = value)
+            true
+        }
     }
 
     fun invalidateLight() {
