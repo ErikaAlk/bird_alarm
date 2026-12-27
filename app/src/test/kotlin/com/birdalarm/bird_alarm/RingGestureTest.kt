@@ -11,6 +11,24 @@ import org.junit.Test
 /** 锁屏响铃页的盲操手势：上滑关闭 / 下滑贪睡，小幅滑动不算数；三种震法必须能闭眼分辨。 */
 class RingGestureTest {
     @Test
+    fun `连续响起同一条鸟鸣时仅当前手势有效`() {
+        val asset = "sounds/horornis_fortipes.m4a"
+        assertTrue(matchesRingingRound(1000, 1000, asset))
+        assertFalse(matchesRingingRound(1000, 2000, asset))
+        assertFalse(matchesRingingRound(2000, 2000, null))
+        assertTrue(matchesRingingRound(2000, 2000, asset))
+    }
+
+    @Test
+    fun `未播放的服务和上一轮服务不能终止新一轮响铃`() {
+        val asset = "sounds/cuculus_canorus.m4a"
+        assertFalse(matchesRingingRound(0, 0, asset))
+        assertFalse(matchesRingingRound(0, 2000, asset))
+        assertFalse(matchesRingingRound(1999, 2000, asset))
+        assertTrue(matchesRingingRound(2000, 2000, asset))
+    }
+
+    @Test
     fun `短滑后停住再松手不使用先前的甩动速度`() {
         assertEquals(Swipe.None, swipeOutcome(-70f, -1200f, heldMillis = 500))
         assertEquals(Swipe.None, swipeOutcome(70f, 1200f, heldMillis = 500))

@@ -14,6 +14,7 @@ import android.os.Looper
 class AlarmSoundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var armedRunnable: Runnable? = null
+    private var playingTrigger = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,7 +64,11 @@ class AlarmSoundService : Service() {
     override fun onDestroy() {
         armedRunnable?.let { handler.removeCallbacks(it) }
         armedRunnable = null
-        NativeAlarmPlayer.stop(this)
+        // stopSelf 后旧服务的销毁可能晚于下一次闹钟广播，不能清除新一轮待播放的鸟鸣。
+        val current = nativePrefs(this).getLong(AlarmControl.LAST_TRIGGER, 0L)
+        if (matchesRingingRound(playingTrigger, current, AlarmControl.ringingAsset(this))) {
+            NativeAlarmPlayer.stop(this)
+        }
         super.onDestroy()
     }
 
@@ -81,12 +86,13 @@ class AlarmSoundService : Service() {
         val prefs = nativePrefs(this)
         val fullScreen = if (!wakeRequested) {
             val editor = prefs.edit().putBoolean("launch_alarm", true)
-            if (!keepTrigger) editor.putLong("last_trigger_at", System.currentTimeMillis())
+            if (!keepTrigger) editor.putLong(AlarmControl.LAST_TRIGGER, System.currentTimeMillis())
             editor.apply()
             prepareAlarmWake(this, "bird_alarm:service_wake", postingNotification = true)
         } else false
         // 先确定本轮鸟鸣，确保通知能显示正确鸟名（通知在播放器启动前就要构建）。
         NativeAlarmPlayer.ensureRingingAsset(this)
+        playingTrigger = prefs.getLong(AlarmControl.LAST_TRIGGER, 0L)
         startForeground(NOTIFICATION_ID, buildNotification(isRinging = true))
         NativeAlarmPlayer.start(this)
         if (!NativeAlarmPlayer.isPlaying()) {

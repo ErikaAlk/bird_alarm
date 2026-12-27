@@ -55,7 +55,7 @@ class AlarmReceiver : BroadcastReceiver() {
         prefs.edit()
             .putString(AlarmControl.ACTIVE_ID, source)
             .putBoolean("launch_alarm", true)
-            .putLong("last_trigger_at", now)
+            .putLong(AlarmControl.LAST_TRIGGER, now)
             .apply()
 
         // 先确定鸟鸣供响铃页显示。后台广播阶段申请音频焦点会被系统拒绝。

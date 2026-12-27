@@ -148,9 +148,7 @@ object NativeAlarmPlayer {
             player = mediaPlayer
             if (fadeSeconds > 0) startFadeIn(mediaPlayer, fadeSeconds)
         } catch (_: Exception) {
-            // 播放彻底失败（资源/缓存/默认铃声都不可用，或 prepare/start 抛错）：释放并清掉本轮状态。
-            // 关键：prepare()/start() 由 AlarmReceiver.onReceive 无包裹调用，这里若不吞掉异常会让
-            // 广播接收器抛错崩进程；同时清掉 ringing_asset，避免 isAlarmRinging 谎报「仍在响」。
+            // 启动失败时释放本轮资源，服务销毁时可能已有下一轮响铃，不能留到那时再清理。
             cancelFade()
             try {
                 mediaPlayer.release()
@@ -161,6 +159,7 @@ object NativeAlarmPlayer {
             nativePrefs(appContext)
                 .edit()
                 .remove("ringing_asset")
+                .putBoolean("launch_alarm", false)
                 .apply()
         }
     }
