@@ -124,6 +124,7 @@ object Store {
     private val syncLock = Mutex()
     private val alarmEditLock = Mutex()
     private val apiKeyEditLock = Mutex()
+    private val themeEditLock = Mutex()
     private val recordWriteLock = Mutex()
     // 同一个启动过程可能触发补排、首次同步和回到前台，避免反复启动刚崩溃的课表进程。
     private var cadenceRetryAt = 0L
@@ -811,8 +812,16 @@ object Store {
     // ─────────────────────────── 设置 ───────────────────────────
 
     fun setThemeMode(mode: ThemeMode) {
-        settings = settings.copy(themeMode = mode)
-        prefs.edit().putString(KEY_THEME, mode.key).apply()
+        scope.launch {
+            themeEditLock.withLock {
+                if (mode == settings.themeMode) return@withLock
+                if (!writeRecords(KEY_THEME) { mode.key }) {
+                    toast("无法保存深色模式，请检查设备存储空间")
+                    return@withLock
+                }
+                settings = settings.copy(themeMode = mode)
+            }
+        }
     }
 
     fun setFadeIn(seconds: Int) = changeFade { seconds }
