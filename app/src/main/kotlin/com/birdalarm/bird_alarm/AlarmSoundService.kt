@@ -148,6 +148,8 @@ class AlarmSoundService : Service() {
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "闹钟响铃"
+            // 鸟鸣由播放器负责。系统通知音会占用音频焦点并压低开头的鸟鸣。
+            setSound(null, null)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         notificationManager.createNotificationChannel(channel)
