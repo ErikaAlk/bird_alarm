@@ -1,8 +1,10 @@
 package com.birdalarm.bird_alarm
 
+import android.security.NetworkSecurityPolicy
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 /** 非 200 的应答。 */
@@ -10,6 +12,11 @@ class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
 /** 几个联网请求用的最小封装（HttpURLConnection）。都是阻塞调用，放 Dispatchers.IO 里跑。 */
 object Http {
+    fun transportError(uri: URI): String? =
+        if (uri.scheme.equals("http", ignoreCase = true) &&
+            !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(uri.host)
+        ) "系统禁止向该地址发送明文请求，请使用 HTTPS" else null
+
     // Wikimedia 要求带可识别的 UA，默认的 Dalvik UA 会被限流
     private const val USER_AGENT = "BirdAlarm/${BuildConfig.VERSION_NAME} (Android; github.com/ErikaAlk/bird_alarm)"
 

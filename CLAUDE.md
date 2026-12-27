@@ -123,6 +123,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   时刻表用 `lightTimes()` 算，**包含正在亮的那一次**（开始亮后 40 分钟内）：少了它，响铃后一推送 HA 就会把灯改成下一次、打断日出。
   正在亮的从 `bird_alarm_light_told`（上次告诉灯的时刻）里找，闹钟被跳过或删掉后也认得出来。
 - **HA 离线时手机直连光闹钟**（`Store.pushDirect` → `writeLightPlan`）：webhook 失败，再探测同一地址的 `/manifest.json` 也不是 200，才走蓝牙。
+  保存地址前按主机查询系统明文请求策略。旧配置若受策略限制，直接说明原因并沿用蓝牙联动，不发送明文推送。
   HA 在线时常驻占着灯的蓝牙连接，灯不广播，手机扫不到；HA 掉线后灯才重新广播。写完必须断开，HA 恢复后才连得上。
   - 协议以 `Workspace/lab/ha-dorm/early-bird-clock/PROTOCOL.md` 为准。只连广播里绑定 ID 与设置一致的灯（宿舍里可能有同款），**握手只能用这个 ID**；
     仓库是公开的，ID 不写进源码。

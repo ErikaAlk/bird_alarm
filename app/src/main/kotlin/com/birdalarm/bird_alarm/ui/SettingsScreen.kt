@@ -49,6 +49,7 @@ import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
 import com.birdalarm.bird_alarm.AlarmPermission
+import com.birdalarm.bird_alarm.Http
 import com.birdalarm.bird_alarm.AlarmSoundService
 import kotlinx.coroutines.delay
 import com.birdalarm.bird_alarm.BirdAlarmAssets
@@ -158,7 +159,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
         SettingsSheet.Webhook -> TextSheet(
             title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", secret = true,
             footer = "每次排闹钟都会把接下来几次的亮灯时间发到这个地址，由 HA 写进灯里",
-            validate = ::lightEndpointError,
+            validate = { value -> lightEndpointError(value) ?: lightEndpoint(value.trim())?.let(Http::transportError) },
             onSave = Store::setWebhook, onDismiss = { sheet = null },
         )
         SettingsSheet.BindId -> TextSheet(
