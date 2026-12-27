@@ -842,9 +842,8 @@ object Store {
         fun progress(value: Float?) {
             downloads = downloads + ids.associateWith { value }
         }
-        progress(0f)
         val title = "正在下载“${sound.cnName}”"
-        DownloadNotifier.update(app, title, "0%", 0)
+        DownloadNotifier.update(app, title, "正在接收鸟鸣音频", -1)
         try {
             val raw = File(app.cacheDir, safeFileName(sound.id) + ".mp3")
             var lastPercent = -1
@@ -854,7 +853,7 @@ object Store {
                     if (total <= 0) return@download
                     val percent = (done * 100 / total).toInt()
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (percent - lastPercent >= 2 || now - lastAt >= 400) {
+                    if (lastPercent < 0 || percent - lastPercent >= 2 || now - lastAt >= 400) {
                         lastPercent = percent
                         lastAt = now
                         scope.launch { progress(percent / 100f) }
