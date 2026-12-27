@@ -155,6 +155,30 @@ class ScheduleTest {
     }
 
     @Test
+    fun `解锁前往返换区恢复暂时过期的闹钟并排除已消费来源`() {
+        val west = ZoneId.of("Asia/Shanghai")
+        val east = ZoneId.of("Asia/Tokyo")
+        val time = LocalDate.of(2026, 12, 28).atTime(8, 0)
+        val now = time.minusMinutes(30).epochMillis(west)
+        val tomorrow = time.plusDays(1)
+        val local = mapOf(time to setOf("a", "b"), tomorrow to setOf("a"), time.minusMinutes(10) to setOf("done"))
+        val remaining = mapOf(time to setOf("b"), tomorrow to setOf("a"))
+        val moved = queueAfterZoneChange(local, remaining.inZone(west), emptyMap(), west, east, now)
+        assertEquals(mapOf(tomorrow to setOf("a")), moved.active)
+        assertEquals(mapOf(time to setOf("b")), moved.deferred)
+        val saved = decodeLocalGroups(encodeLocalGroups(moved.deferred))
+        val back = queueAfterZoneChange(moved.active, moved.active.inZone(east), saved, east, west, now)
+        assertEquals(remaining, back.active)
+        assertTrue(back.deferred.isEmpty())
+        val consumed = queueAfterZoneChange(back.active, emptyMap(), back.deferred, west, east, now)
+        assertTrue(consumed.deferred.isEmpty())
+        assertTrue(consumed.active.isEmpty())
+        val expired = queueAfterZoneChange(emptyMap(), emptyMap(), saved, east, west, time.epochMillis(java.time.ZoneOffset.MIN))
+        assertTrue(expired.deferred.isEmpty())
+        assertTrue(expired.active.isEmpty())
+    }
+
+    @Test
     fun `在东京已过时的上海闹钟切回后仍跳过且在全部时区过期后清理`() {
         val shanghai = ZoneId.of("Asia/Shanghai")
         val tokyo = ZoneId.of("Asia/Tokyo")
