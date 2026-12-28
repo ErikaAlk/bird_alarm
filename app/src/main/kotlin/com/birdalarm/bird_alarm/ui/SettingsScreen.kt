@@ -314,7 +314,7 @@ private fun ExternalRow(title: String, position: CoCardPosition, summary: String
     CoListItem(title, position, summary = summary, trailing = CoTrailing.Custom { GlyphIcon(Glyph.External, CoTokens.Color.label3.current, size = 20.dp) }, onClick = onClick)
 }
 
-/** 关于：版本与来源、原作者致谢与联系方式。改这一页务必保留原作者致谢与免责说明。 */
+/** 关于页保留原作者致谢与免责说明。 */
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -326,31 +326,20 @@ fun AboutScreen(onBack: () -> Unit) {
                 CartoonBird(LocalCoDark.current, Modifier.size(96.dp))
                 Spacer(Modifier.height(8.dp))
                 BasicText("鸟瘾闹钟", style = CoTokens.Type.headlineM.toTextStyle().copy(color = c.label1.current))
-                RowText(metaText(listOf("v" + BuildConfig.VERSION_NAME, "ErikaAlk fork")))
+                RowText(metaText(listOf("v" + BuildConfig.VERSION_NAME)))
+            }
+        }
+        item(key = "aboutText") {
+            CoCard {
+                BodyText("每次响铃，闹钟都会从音库里随机选一段鸟鸣。醒来时，看看今天是哪只鸟叫醒了你。")
             }
         }
         item(key = "source") {
             CardGroup {
-                row { p -> ExternalRow("本 fork 源码", p, "ErikaAlk/bird_alarm") { open("https://github.com/ErikaAlk/bird_alarm") } }
-                row { p -> ExternalRow("原作者项目", p, "oastwy/bird_alarm") { open("https://github.com/oastwy/bird_alarm") } }
+                row { p -> ExternalRow("项目源码", p, "GitHub") { open("https://github.com/ErikaAlk/bird_alarm") } }
             }
         }
-        item(key = "fork") {
-            Footer(
-                "这是 ErikaAlk 基于原作者 oastwy 的“鸟瘾闹钟”做的个人自用 fork，所有改动与原作者无关。" +
-                    "在原版基础上去掉了强制认鸟挑战，新增锁屏直接关闹钟、按中国工作日和休息日重复、课表闹钟、闹铃渐响、深色模式、每日一鸟、" +
-                    "闹钟与下载的 Live Updates，修复了锁屏和息屏响铃与整夜耗电等问题；2.0 起界面改用原生 Kotlin 重写。",
-            )
-        }
-        item(key = "aboutTitle") { CoCategoryTitle("关于原作者") }
-        item(key = "aboutText") {
-            CoCard {
-                BodyText("鸟瘾综合征，是一种听见树上有动静就想抬头、看见电线杆就想数鸟、早晨醒来先判断窗外是哪种叫声的温和症状。")
-                Spacer(Modifier.height(L.paddingV))
-                BodyText("我们把鸟鸣、闹钟和识鸟挑战放在一起，希望每次醒来都不是被噪音拽起来，而是被一只随机出现的鸟叫醒。")
-            }
-        }
-        item(key = "thanksTitle") { CoCategoryTitle("致谢") }
+        item(key = "thanksTitle") { CoCategoryTitle("内置鸟鸣") }
         item(key = "thanks") {
             CardGroup {
                 BirdAlarmAssets.starters.forEach { sound ->
@@ -364,16 +353,17 @@ fun AboutScreen(onBack: () -> Unit) {
                     "“每日一鸟”的照片来自 iNaturalist 与 Wikimedia Commons，只取 CC 授权的图片，作者与许可证标在卡片上。鸟种名录来自 IOC / AviList。",
             )
         }
-        item(key = "contactTitle") { CoCategoryTitle("原作者的频道") }
+        item(key = "contactTitle") { CoCategoryTitle("致谢") }
         item(key = "contact") {
             CardGroup {
+                row { p -> ExternalRow("原始项目", p, "oastwy/bird_alarm") { open("https://github.com/oastwy/bird_alarm") } }
                 row { p -> ExternalRow("小宇宙", p) { open("https://www.xiaoyuzhoufm.com/podcast/6688a873ae8e21859ade308b") } }
                 row { p -> ExternalRow("小红书", p) { open("https://www.xiaohongshu.com/user/profile/6516e3ef00000000240167e9") } }
-                row { p -> ExternalRow("B站", p) { open("https://space.bilibili.com/3546850323860358") } }
+                row { p -> ExternalRow("哔哩哔哩", p) { open("https://space.bilibili.com/3546850323860358") } }
             }
         }
         item(key = "contactFooter") {
-            Footer("原作者在小红书、B站、小宇宙、抖音和微博等平台全网同名，联系方式：birderrrr@gmail.com，微信 hotpeaker。本 fork 的问题请到上方 GitHub 反馈，勿打扰原作者")
+            Footer("感谢 oastwy 创作了最初的鸟瘾闹钟。以上频道由原作者运营，原作者对后续改动不承担责任。")
         }
     }
 }
