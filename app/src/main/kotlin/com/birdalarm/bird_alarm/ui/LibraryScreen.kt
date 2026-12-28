@@ -26,8 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,7 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import click.erikaalk.coloroskit.components.CoBarAction
@@ -76,6 +75,8 @@ import click.erikaalk.coloroskit.components.CoEmptyState
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoLoading
 import click.erikaalk.coloroskit.components.CoTextField
+import click.erikaalk.coloroskit.components.CoSearchBar
+import click.erikaalk.coloroskit.components.CoSearchBarState
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
@@ -100,6 +101,17 @@ import java.io.File
 import java.time.LocalDate
 
 private val L = CoTokens.List
+
+@Composable
+private fun BirdSearch(query: String, hint: String, onSearch: () -> Unit = {}, change: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    val state = remember { CoSearchBarState() }
+    BackHandler(state.editing) { state.cancel() }
+    CoSearchBar(query, change, hint = hint, state = state, onSearch = {
+        focus.clearFocus()
+        onSearch()
+    })
+}
 
 @Composable
 fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, onOpenXeno: () -> Unit) {
@@ -162,11 +174,9 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
     ) {
         // 搜索框放在最上面，输入后才显示名录。
         item(key = "search") {
-            CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
-                CoTextField(query, {
-                    if (it.trim() != term) Store.stopSearchPreview()
-                    query = it
-                }, label = "搜索鸟种或录音", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+            BirdSearch(query, "搜索鸟种或录音") {
+                if (it.trim() != term) Store.stopSearchPreview()
+                query = it
             }
         }
         if (Store.libraryReadOnly) {
@@ -492,15 +502,11 @@ fun XenoScreen(onBack: () -> Unit) {
     val library = remember(Store.library) { Store.library.associateBy { it.id } }
     BirdPage("xeno-canto", onBack = onBack) {
         item(key = "query") {
-            CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
-                CoTextField(
-                    query, {
-                        query = it
-                        Store.editQuery(it)
-                    }, label = "查询条件",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { Store.searchXeno(promptForKey) }),
-                )
+            BirdSearch(query, "查询条件", onSearch = {
+                if (!Store.searching && query.isNotBlank()) Store.searchXeno(promptForKey)
+            }) {
+                query = it
+                Store.editQuery(it)
             }
         }
         item(key = "hint") { Footer("例如 cnt:China q:A，或 gen:Turdus sp:merula") }
