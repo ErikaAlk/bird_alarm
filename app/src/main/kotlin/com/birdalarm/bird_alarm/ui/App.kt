@@ -90,7 +90,7 @@ fun BirdAlarmApp() {
                             Tab.Alarms -> AlarmsScreen(TabBottom, lists[page]) { editing = it.id }
                             Tab.Library -> LibraryScreen(TabBottom, lists[page], { push(Route.LocalBirds) }) { push(Route.Xeno) }
                             Tab.Settings -> SettingsScreen(TabBottom, lists[page], { push(Route.Permissions) },
-                                { push(Route.About) }, { push(Route.Setup) })
+                                { push(Route.About) }, { push(Route.Setup) }, { push(Route.LocalBirds) })
                         }
                     }
                     Route.Xeno -> XenoScreen(pop)

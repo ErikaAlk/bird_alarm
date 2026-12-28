@@ -16,7 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +50,7 @@ import click.erikaalk.coloroskit.components.CoPanelTitleBar
 import click.erikaalk.coloroskit.components.CoPopupMenu
 import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.components.CoTrailing
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetCancel
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
@@ -65,15 +71,16 @@ import com.birdalarm.bird_alarm.lightEndpointError
 
 private val L = CoTokens.List
 
-enum class SettingsSheet { Webhook, BindId, ApiKey, City, Locate }
+enum class SettingsSheet { Webhook, BindId, ApiKey }
 
 @Composable
-fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit, onSetup: () -> Unit) {
+fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit, onSetup: () -> Unit, onLocal: () -> Unit) {
     val context = LocalContext.current
     val s = Store.settings
     val scope = rememberCoroutineScope()
     val savingLight = Store.savingLight
     var sheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
+    var placeSheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<PlaceSheet?>(null) }
     // 弹窗关掉回到前台时 refreshOnResume 会补推一次光闹钟
     val bluetoothAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     BirdPage("设置", state = state, bottomExtra = bottomExtra) {
@@ -93,7 +100,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
         }
         groupGap("birdsGap")
         item(key = "birds") {
-            DawnSettings(locate = { sheet = SettingsSheet.Locate }, chooseCity = { sheet = SettingsSheet.City })
+            DawnSettings(openPlace = { placeSheet = it }, onLocal = onLocal)
         }
         groupGap("lightGap")
         item(key = "light") {
@@ -176,6 +183,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
             CardGroup { row { p -> CoListItem("关于鸟瘾闹钟", p, trailing = CoTrailing.Status("v" + BuildConfig.VERSION_NAME), onClick = onOpenAbout) } }
         }
     }
+    PlaceSheets(placeSheet, enable = true) { placeSheet = it }
     when (sheet) {
         SettingsSheet.Webhook -> TextSheet(
             title = "webhook 地址", initial = s.lightWebhook, label = "https://…/api/webhook/…", secret = true,
@@ -192,25 +200,16 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
             }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> ApiKeySheet { sheet = null }
-        SettingsSheet.City -> CitySheet { sheet = null }
-        SettingsSheet.Locate -> CoBottomSheet(onDismissRequest = { sheet = null }, grouped = true) {
-            val close = LocalCoBottomSheetClose.current
-            CoPanelTitleBar("所在地", dismiss = CoBarAction("取消", onClick = close, text = "取消"))
-            Column(Modifier.padding(bottom = L.listBottomPadding)) {
-                LocalLocation(manualAction = { sheet = SettingsSheet.City }) { close() }
-                Footer("经纬度保留一位小数后发给 iNaturalist，响铃时无需定位。")
-            }
-        }
         null -> Unit
     }
 }
 
 /** 点开弹出菜单的一行：右侧当前值 + 上下箭头，菜单从这一行弹出。 */
 @Composable
-private fun MenuRow(title: String, position: CoCardPosition, value: String, items: List<CoMenuItem>) {
+internal fun MenuRow(title: String, position: CoCardPosition, value: String, items: List<CoMenuItem>, summary: String? = null, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     Box {
-        CoListItem(title, position, trailing = CoTrailing.Menu(value), onClick = { open = true })
+        CoListItem(title, position, summary = summary, trailing = CoTrailing.Menu(value), enabled = enabled, onClick = { open = true })
         // 锚点放在行尾的当前值上：锚在整行上的话，菜单右缘会对到屏幕边缘外
         Box(Modifier.align(Alignment.CenterEnd).padding(end = L.cardMarginH + L.paddingH)) { CoPopupMenu(open, { open = false }, items) }
     }
@@ -227,9 +226,18 @@ internal fun ApiKeySheet(required: Boolean = false, onDismiss: () -> Unit) {
     )
 }
 
+/** 以输入为主的面板打开后直接聚焦输入框并弹出键盘。 */
+@Composable
+internal fun rememberAutoFocus(): FocusRequester {
+    val requester = remember { FocusRequester() }
+    val window = LocalWindowInfo.current
+    LaunchedEffect(window.isWindowFocused) { if (window.isWindowFocused) requester.requestFocus() }
+    return requester
+}
+
 /** 面板是独立窗口，校验失败时在输入框下面显示提示。 */
 @Composable
-private fun TextSheet(
+internal fun TextSheet(
     title: String,
     initial: String,
     label: String,
@@ -238,39 +246,46 @@ private fun TextSheet(
     onDismiss: () -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
     secret: Boolean = false,
+    confirm: String = "保存",
     validate: (String) -> String? = { null },
 ) {
     var value by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true, dirty = value != initial) {
         val close = LocalCoBottomSheetClose.current
+        val cancel = LocalCoBottomSheetCancel.current
+        val input = rememberAutoFocus()
+        fun save() {
+            if (saving) return
+            error = validate(value)
+            if (error != null) return
+            saving = true
+            scope.launch {
+                error = onSave(value)
+                if (error == null) close() else saving = false
+            }
+        }
         CoPanelTitleBar(
             title,
-            dismiss = CoBarAction("取消", onClick = close, text = "取消", enabled = !saving),
-            confirm = CoBarAction("保存", text = if (saving) "保存中" else "保存", enabled = !saving, onClick = {
-                if (saving) return@CoBarAction
-                error = validate(value)
-                if (error == null) {
-                    saving = true
-                    scope.launch {
-                        error = onSave(value)
-                        if (error == null) close() else saving = false
-                    }
-                }
-            }),
+            dismiss = CoBarAction("取消", onClick = cancel, text = "取消", enabled = !saving),
+            confirm = CoBarAction(confirm, text = if (saving) "${confirm}中" else confirm, enabled = !saving, onClick = ::save),
         )
-        Column(Modifier.imePadding().padding(bottom = L.listBottomPadding)) {
+        Column(Modifier.imePadding().padding(top = L.cardGapMin, bottom = L.listBottomPadding)) {
             CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
                 CoTextField(
-                    value, { value = it; error = null }, label = label, error = error, enabled = !saving,
+                    value, { value = it; error = null }, Modifier.focusRequester(input), label = label,
+                    keyboardActions = KeyboardActions { save() }, error = error, enabled = !saving,
                     keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboardType, imeAction = ImeAction.Done),
                     visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                 )
             }
             Footer(footer)
-            if (title == "xeno-canto API Key") AccountLink()
+            if (title == "xeno-canto API Key") {
+                Spacer(Modifier.height(L.groupTop))
+                AccountLink()
+            }
         }
     }
 }
@@ -296,7 +311,7 @@ fun PermissionScreen(onBack: () -> Unit) {
 
 /** 跳到应用外（浏览器、系统设置）的一行：行尾是外链图标，不是进下一页的箭头。 */
 @Composable
-private fun ExternalRow(title: String, position: CoCardPosition, summary: String? = null, onClick: () -> Unit) {
+internal fun ExternalRow(title: String, position: CoCardPosition, summary: String? = null, onClick: () -> Unit) {
     CoListItem(title, position, summary = summary, trailing = CoTrailing.Custom { GlyphIcon(Glyph.External, CoTokens.Color.label3.current, size = 20.dp) }, onClick = onClick)
 }
 
@@ -341,7 +356,7 @@ fun AboutScreen(onBack: () -> Unit) {
         item(key = "thanksFooter") {
             Footer(
                 "内置鸟鸣来自 xeno-canto，一个由全球鸟友共同维护的野生鸟声共享平台，感谢以上录音的上传者，所有录音均按 Creative Commons 授权使用。" +
-                    "“每日一鸟”的照片来自 iNaturalist 与 Wikimedia Commons，只取 CC 授权的图片，作者与许可证标在卡片上。鸟种名录来自 IOC / AviList。",
+                    "“每日一鸟”的照片来自 iNaturalist 与 Wikimedia Commons，只取 CC 授权的图片，作者与许可证标在卡片上。鸟种名录来自 IOC / AviList。城市数据来自 GeoNames，按 CC BY 4.0 授权使用。",
             )
         }
         item(key = "contactTitle") { CoCategoryTitle("致谢") }

@@ -63,6 +63,7 @@ enum class Glyph(
     Download(outline = listOf("M12 15V3", "m7 10 5 5 5-5", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4")),
     Plus(outline = listOf("M5 12h14", "M12 5v14")),
     External(outline = listOf("M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6")),
+    Info(outline = listOf("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", "M12 16v-5", "M12 8h.01")),
     ChevronUp(outline = listOf("m18 15-6-6-6 6")),
     ChevronDown(outline = listOf("m6 9 6 6 6-6")),
 }

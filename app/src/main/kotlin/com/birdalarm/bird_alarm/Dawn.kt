@@ -11,6 +11,9 @@ internal const val CHORUS = "dawn_chorus"
 internal const val QUIZ = "bird_quiz"
 internal const val CITY = "dawn_city"
 internal const val LOCAL = "dawn_local"
+internal const val FOLLOW = "dawn_follow"
+private const val CENTER_LAT = "dawn_center_lat"
+private const val CENTER_LNG = "dawn_center_lng"
 private fun monthKey(month: Int) = "dawn_species_$month"
 
 internal data class BirdCity(val name: String, val lat: Double, val lng: Double)
@@ -43,10 +46,24 @@ internal suspend fun birdCalendar(city: BirdCity, progress: (Int) -> Unit): Map<
         (0 until rows.length()).mapTo(linkedSetOf()) { rows.getJSONObject(it).getJSONObject("taxon").getString("name") }
     }
 
-internal fun SharedPreferences.Editor.calendar(city: String, months: Map<Int, Set<String>>) = apply {
-    putString(CITY, city)
-    putBoolean(LOCAL, true)
+/** [months] 为 null 时沿用已有记录，查询中心保持不变。 */
+internal fun SharedPreferences.Editor.place(place: BirdCity, months: Map<Int, Set<String>>?) = apply {
+    putString(CITY, place.name)
+    if (months == null) return@apply
+    putString(CENTER_LAT, place.lat.toString())
+    putString(CENTER_LNG, place.lng.toString())
     months.forEach { (month, names) -> putStringSet(monthKey(month), names) }
+}
+
+internal fun SharedPreferences.placeCenter(): BirdCity? {
+    val lat = getString(CENTER_LAT, null) ?: return null
+    return BirdCity(getString(CITY, null).orEmpty(), lat.toDouble(), getString(CENTER_LNG, null)!!.toDouble())
+}
+
+/** 旧版没有保存来源，定位得到的所在地统一叫“当前位置附近”。 */
+internal fun SharedPreferences.followsPlace(): Boolean {
+    val city = getString(CITY, null).orEmpty()
+    return getBoolean(FOLLOW, city.isEmpty() || city == "当前位置附近")
 }
 
 internal fun SharedPreferences.localSpecies(month: Int) = getStringSet(monthKey(month), null).orEmpty()

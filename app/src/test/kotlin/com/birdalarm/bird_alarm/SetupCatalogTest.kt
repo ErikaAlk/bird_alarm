@@ -4,7 +4,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
-import com.birdalarm.bird_alarm.ui.usableBirdLocation
 
 class SetupCatalogTest {
     @Test fun locationMustBeRecentAndAccurateEnoughForRegionalBirds() {
@@ -15,6 +14,28 @@ class SetupCatalogTest {
         assertFalse(usableBirdLocation(0, 20_001f))
         assertFalse(usableBirdLocation(0, 0f))
         assertFalse(usableBirdLocation(0, Float.NaN))
+    }
+
+    @Test fun recordsRefreshOnlyAfterLeavingTheQueriedArea() {
+        val cities = parseCities(java.io.File("src/main/assets/data/cities.json").readText())
+        fun currentPlace(lat: Double, lng: Double) = currentPlace(lat, lng, cities)
+        val lanzhou = currentPlace(36.06, 103.83)
+        assertEquals(BirdCity("兰州", 36.1, 103.8), lanzhou)
+        assertEquals("西安", currentPlace(34.26, 108.94).name)
+        assertEquals("绵阳", currentPlace(31.47, 104.70).name)
+        assertEquals("东京", currentPlace(35.68, 139.69).name)
+        assertEquals("当前位置", currentPlace(0.0, -140.0).name)
+        assertTrue(lanzhou.movedFrom(null))
+        assertFalse(currentPlace(36.3, 104.1).movedFrom(lanzhou))
+        assertTrue(currentPlace(36.6, 103.8).movedFrom(lanzhou))
+        assertTrue(currentPlace(34.3, 108.9).movedFrom(lanzhou))
+        assertFalse(BirdCity("", 0.0, 179.9).movedFrom(BirdCity("", 0.0, -179.9)))
+    }
+
+    @Test fun unfinishedDownloadsSurviveARestart() {
+        for (saved in listOf(BatchRemaining(listOf("Parus cinereus", "Cuculus canorus"), 1), BatchRemaining(listOf("Parus cinereus"), null))) {
+            assertEquals(saved, BatchRemaining.fromJson(saved.toJson()))
+        }
     }
 
     @Test fun firstLaunchUpgradeAndResumptionAreSeparate() {

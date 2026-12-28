@@ -159,6 +159,11 @@ object Store {
     }
     internal var city by mutableStateOf("")
         private set
+    /** 当前观鸟记录的查询中心。 */
+    internal var place: BirdCity? = null
+        private set
+    internal var followPlace by mutableStateOf(true)
+        private set
     internal var seasonal by mutableStateOf(false)
         private set
     internal var chorus by mutableStateOf(false)
@@ -171,6 +176,8 @@ object Store {
     private fun loadDawnSettings() {
         val native = nativePrefs(app)
         city = native.getString(CITY, null).orEmpty()
+        place = native.placeCenter()
+        followPlace = native.followsPlace()
         seasonal = native.getBoolean(LOCAL, false)
         quiz = native.getBoolean(QUIZ, false)
         chorus = native.chorusEnabled()
@@ -187,8 +194,10 @@ object Store {
         loadDawnSettings()
     }
 
-    internal fun useCity(place: BirdCity, months: Map<Int, Set<String>>) {
-        nativePrefs(app).edit().calendar(place.name, months).apply()
+    internal fun usePlace(place: BirdCity, months: Map<Int, Set<String>>?, follow: Boolean, enable: Boolean?) {
+        val edit = nativePrefs(app).edit().place(place, months).putBoolean(FOLLOW, follow)
+        if (enable != null) edit.putBoolean(LOCAL, enable)
+        edit.apply()
         loadDawnSettings()
     }
     internal var lightStatus by mutableStateOf(LightStatus(""))
@@ -396,7 +405,17 @@ object Store {
 
     suspend fun setEnabled(id: String, enabled: Boolean) = changeAlarm(id) { it?.copy(enabled = enabled) }
 
-    suspend fun deleteAlarm(id: String) = changeAlarm(id) { null }
+    /** 删除后给出“撤销”，撤销会恢复原来的设置并重新排程。 */
+    suspend fun deleteAlarm(id: String): Boolean {
+        val removed = alarms.find { it.id == id } ?: return true
+        if (!changeAlarm(id) { null }) return false
+        scope.launch {
+            snackbar.show("已删除闹钟", "撤销") {
+                scope.launch { if (!changeAlarm(id) { removed }) toast(ALARM_WRITE_ERROR) }
+            }
+        }
+        return true
+    }
 
     // 离开编辑页时也要完成已提交的写入与排程变更。课表、网络请求不占用编辑锁。
     private suspend fun changeAlarm(id: String, edit: (BirdAlarm?) -> BirdAlarm?): Boolean = withContext(NonCancellable) {
@@ -521,6 +540,7 @@ object Store {
         refreshHolidays()
         refreshRecordings()
         if (ringingAsset != null) return
+        if (setupStep == SetupStep.Done) BirdPlace.follow(app)
         scope.launch {
             syncNow(onlyIfChanged = true)
             pushLight()
@@ -1337,9 +1357,10 @@ object Store {
             downloads = downloads + ids.associateWith { value }
         }
         val title = "正在下载“${sound.cnName}”"
-        val notifier = DownloadNotifier(app)
-        notifier.update(title, "正在接收鸟鸣音频", -1)
-        val refresh = scope.launch { notifier.keepVisible() }
+        // 批量下载由 BirdDownloadService 统一显示进度
+        val notifier = if (sound.sciName in AvailableBirds.queued) null else DownloadNotifier(app)
+        notifier?.update(title, "正在接收鸟鸣音频", -1)
+        val refresh = scope.launch { notifier?.keepVisible() }
         var localFailure: String? = "无法创建临时文件，请检查设备存储空间"
         try {
             var lastPercent = -1
@@ -1355,12 +1376,12 @@ object Store {
                             lastPercent = percent
                             lastAt = now
                             scope.launch { progress(percent / 100f) }
-                            notifier.update(title, "$percent%", percent)
+                            notifier?.update(title, "$percent%", percent)
                         }
                     }
                     localFailure = "无法转码或保存录音，请检查文件格式和设备存储空间"
                     withContext(Dispatchers.Main) { progress(null) }
-                    notifier.update(title, "正在转码为闹钟音频…", -1)
+                    notifier?.update(title, "正在转码为闹钟音频…", -1)
                     val path = prepareRecording(raw, sound.id)
                     sound.copy(id = "${sound.id}-local", source = "${sound.source} · 已下载", url = null,
                         localPath = path, localBytes = File(path).length())
@@ -1374,13 +1395,13 @@ object Store {
             }
             check(saved) { LIBRARY_WRITE_ERROR }
             if (previewing == sound.id) stopPreview()
-            notifier.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
-            if (sound.sciName !in AvailableBirds.queued) toast("已下载“${sound.cnName}”")
+            notifier?.finish("鸟鸣已下载", "“${sound.cnName}”已加入随机抽取池")
+            if (notifier != null) toast("已下载“${sound.cnName}”")
         } catch (e: Exception) {
             val reason = e.audioMessage(localFailure)
             if (e is HttpStatusException && e.code in setOf(403, 404, 410)) AvailableBirds.invalidate(sound)
-            notifier.finish("鸟鸣下载失败", "${sound.cnName}：$reason")
-            if (sound.sciName !in AvailableBirds.queued) toast("下载失败：$reason")
+            notifier?.finish("鸟鸣下载失败", "${sound.cnName}：$reason")
+            if (notifier != null) toast("下载失败：$reason")
         } finally {
             refresh.cancel()
         }

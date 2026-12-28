@@ -19,6 +19,7 @@ enum class AlarmPermission(val title: String, val purpose: String) {
     ExactAlarm("精确闹钟", "按设定时间安排响铃"),
     Battery("后台不受限", "减少省电策略对后台运行的限制"),
     NearbyDevices("附近的设备", "Home Assistant 离线时用蓝牙设置光闹钟"),
+    Location("大致位置", "打开应用时检查所在地，更新当地鸟类"),
     Schedule("读取课表", "从 Cadence 读取课程，区分有早八和无早八的工作日"),
 }
 
@@ -48,6 +49,7 @@ object Permissions {
             if (Store.settings.lightSync && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 put(AlarmPermission.NearbyDevices, missingBluetooth(context).isEmpty())
             }
+            if (Store.seasonal && Store.followPlace) put(AlarmPermission.Location, BirdPlace.granted(context))
             if (Store.alarms.any { it.enabled && it.rule == RepeatRule.ClassSchedule }) {
                 put(AlarmPermission.Schedule, hasScheduleProvider(context) && hasScheduleAccess(context))
             }
@@ -79,6 +81,10 @@ object Permissions {
                 if (requestRuntime(activity, listOf(MainActivity.CADENCE_READ_PERMISSION), 2002)) return
                 appDetails(packageUri)
             }
+            AlarmPermission.Location -> {
+                if (requestRuntime(activity, listOf(Manifest.permission.ACCESS_COARSE_LOCATION))) return
+                appDetails(packageUri)
+            }
             AlarmPermission.NearbyDevices -> {
                 if (requestRuntime(activity, missingBluetooth(activity))) return
                 appDetails(packageUri)
@@ -101,9 +107,15 @@ object Permissions {
         val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
         val runtime = missing.filter { it !in requested || activity.shouldShowRequestPermissionRationale(it) }
         if (runtime.isEmpty()) return false
-        prefs.edit().putStringSet("requested_permissions", requested + runtime).apply()
+        recordRequest(activity, runtime)
         activity.requestPermissions(runtime.toTypedArray(), requestCode)
         return true
+    }
+
+    fun recordRequest(context: Context, permissions: List<String>) {
+        val prefs = nativePrefs(context)
+        val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
+        prefs.edit().putStringSet("requested_permissions", requested + permissions).apply()
     }
 
     /** 用蓝牙设置光闹钟还缺的权限。只支持 Android 12 及以上：更早的系统在后台扫描蓝牙要“始终允许”的定位权限。 */

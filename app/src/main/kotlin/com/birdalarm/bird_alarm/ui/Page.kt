@@ -127,7 +127,7 @@ fun LazyListScope.groupGap(key: String) = item(key = key) { Spacer(Modifier.heig
 fun StatusLine(text: String) {
     BasicText(
         text,
-        Modifier.fillMaxWidth().padding(horizontal = CoTokens.TopBar.paddingH).padding(bottom = L.categoryMarginV),
+        Modifier.fillMaxWidth().padding(horizontal = CoTokens.TopBar.paddingH).padding(bottom = L.cardGapMin),
         style = CoTokens.Type.bodyM.dp().copy(color = CoTokens.Color.label2.current),
     )
 }

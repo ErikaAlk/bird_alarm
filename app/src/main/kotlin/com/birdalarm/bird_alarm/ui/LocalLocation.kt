@@ -1,164 +1,141 @@
 package com.birdalarm.bird_alarm.ui
 
 import android.Manifest.permission.ACCESS_COARSE_LOCATION
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
-import android.location.Location
-import android.os.SystemClock
-import android.os.Build
-import android.os.CancellationSignal
-import androidx.activity.compose.rememberLauncherForActivityResult
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.LocalActivity
-import com.birdalarm.bird_alarm.Permissions
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import androidx.core.location.LocationManagerCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.flowWithLifecycle
-import click.erikaalk.coloroskit.components.CoListItem
-import click.erikaalk.coloroskit.components.CoTrailing
-import com.birdalarm.bird_alarm.BirdCity
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import click.erikaalk.coloroskit.components.*
+import click.erikaalk.coloroskit.tokens.CoTokens
+import com.birdalarm.bird_alarm.BirdPlace
+import com.birdalarm.bird_alarm.LOCAL
+import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.Store
-import com.birdalarm.bird_alarm.birdCalendar
-import com.birdalarm.bird_alarm.queryData
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.round
-import java.util.concurrent.TimeUnit
 
-private enum class LocationStep { Request, Waiting, Locate, Failed }
+internal enum class PlaceSheet { Locate, City }
 
-internal fun usableBirdLocation(ageNanos: Long, accuracyMeters: Float) =
-    ageNanos in 0L..TimeUnit.MINUTES.toNanos(15) && accuracyMeters > 0f && accuracyMeters <= 20_000f
+/** 从系统设置页回来后重新读取位置权限。 */
+@Composable
+internal fun rememberLocationGranted(): Boolean {
+    val activity = LocalActivity.current ?: return false
+    var granted by remember { mutableStateOf(BirdPlace.granted(activity)) }
+    LifecycleResumeEffect(activity) {
+        granted = BirdPlace.granted(activity)
+        onPauseOrDispose { }
+    }
+    return granted
+}
 
-private fun Location.usable() = hasAccuracy() &&
-    usableBirdLocation(SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos, accuracy)
-
-private fun Location.asCity() = BirdCity("当前位置附近", round(latitude * 10) / 10, round(longitude * 10) / 10)
-
-private fun Context.nearbyCity() = callbackFlow<BirdCity> {
-    val manager = getSystemService(LocationManager::class.java)
-    if (manager == null || checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-        close()
-        return@callbackFlow
-    }
-    if (!LocationManagerCompat.isLocationEnabled(manager)) {
-        close()
-        return@callbackFlow
-    }
-    val providers = manager.getProviders(true).filter {
-        it == LocationManager.NETWORK_PROVIDER ||
-            (Build.VERSION.SDK_INT >= 31 && it == LocationManager.FUSED_PROVIDER)
-    }
-    if (providers.isEmpty()) {
-        close()
-        return@callbackFlow
-    }
-    // 粗略定位可能被系统限频。按开机时间比较，避免手动校时影响记录有效期。
-    val recent = providers.mapNotNull { manager.getLastKnownLocation(it) }
-        .filter { it.usable() }.maxByOrNull { it.elapsedRealtimeNanos }
-    if (recent != null) {
-        trySend(recent.asCity())
-        close()
-        return@callbackFlow
-    }
-    val signals = providers.map { CancellationSignal() }
-    var remaining = providers.size
-    providers.forEachIndexed { index, provider ->
-        LocationManagerCompat.getCurrentLocation(manager, provider, signals[index],
-            ContextCompat.getMainExecutor(this@nearbyCity)) { location ->
-            if (location != null && location.usable()) trySend(location.asCity())
-            if (--remaining == 0) close()
-        }
-    }
-    awaitClose { signals.forEach { it.cancel() } }
+/** 所在地一行：显示当前地点或更新进度，可在跟随定位和固定城市之间切换。 */
+@Composable
+internal fun PlaceRow(position: CoCardPosition, enabled: Boolean = true, open: (PlaceSheet) -> Unit) {
+    val follow = Store.followPlace
+    MenuRow("所在地", position, if (follow) "跟随定位" else "固定城市", listOf(
+        CoMenuItem("跟随手机定位", checked = follow) { open(PlaceSheet.Locate) },
+        CoMenuItem("选择城市", checked = !follow) { open(PlaceSheet.City) },
+    ), summary = BirdPlace.status.ifBlank { Store.city }, enabled = enabled)
 }
 
 @Composable
-internal fun LocalLocation(manualAction: (() -> Unit)? = null, onReady: () -> Unit) {
-    val context = LocalContext.current
-    val activity = LocalActivity.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val ready by rememberUpdatedState(onReady)
-    var step by rememberSaveable { mutableStateOf(LocationStep.Request) }
-    var status by rememberSaveable { mutableStateOf("正在请求位置权限…") }
-    var manual by rememberSaveable { mutableStateOf(false) }
-    fun failed(message: String) {
-        status = message
-        step = LocationStep.Failed
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) step = LocationStep.Locate
-        else failed("未获得位置权限，可以手动选择城市")
-    }
-    LaunchedEffect(step) {
-        when (step) {
-            LocationStep.Request -> {
-                status = "正在请求位置权限…"
-                step = LocationStep.Waiting
-                permission.launch(ACCESS_COARSE_LOCATION)
+internal fun PlaceSheets(sheet: PlaceSheet?, enable: Boolean?, change: (PlaceSheet?) -> Unit) {
+    when (sheet) {
+        PlaceSheet.City -> CitySheet(enable) { change(null) }
+        PlaceSheet.Locate -> CoBottomSheet(onDismissRequest = {
+            BirdPlace.cancel()
+            change(null)
+        }, grouped = true) {
+            val close = LocalCoBottomSheetClose.current
+            CoPanelTitleBar("所在地", dismiss = CoBarAction("取消", onClick = close, text = "取消"))
+            Column(Modifier.padding(top = CoTokens.List.cardGapMin, bottom = CoTokens.List.listBottomPadding)) {
+                LocalLocation(enable, chooseCity = {
+                    BirdPlace.cancel()
+                    change(PlaceSheet.City)
+                }) { close() }
+                Footer("经纬度保留一位小数后发给 iNaturalist。跟随定位时，打开应用会检查位置，离开原所在地约 50 公里后更新当地鸟类。响铃时无需定位。")
             }
-            LocationStep.Locate -> {
-                status = "正在获取大致位置…"
-                val city = flow {
-                    emit(withTimeoutOrNull(30_000) { context.nearbyCity().firstOrNull() })
-                }.flowWithLifecycle(lifecycle).first()
-                if (city == null) {
-                    val manager = context.getSystemService(LocationManager::class.java)
-                    failed(when {
-                        context.checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED ->
-                            "未获得位置权限，可以手动选择城市"
-                        manager == null || !LocationManagerCompat.isLocationEnabled(manager) ->
-                            "请打开手机定位或手动选择城市"
-                        else -> "手机暂时没有可用的位置记录，请重新定位或手动选择城市"
-                    })
-                } else {
-                    queryData(::failed) {
-                        val months = withContext(Dispatchers.IO) {
-                            birdCalendar(city) { status = "正在读取 ${it} 月的观鸟记录（共 12 个月）" }
-                        }
-                        if (months.values.any { it.isNotEmpty() }) {
-                            Store.useCity(city, months)
-                            ready()
-                        } else failed("附近暂无观鸟记录，请选择其他城市")
-                    }
-                }
-            }
-            LocationStep.Waiting, LocationStep.Failed -> Unit
         }
+        null -> Unit
+    }
+}
+
+/** 已授权时直接定位，未授权时申请权限。从系统设置开启权限或定位后自动继续。 */
+@Composable
+internal fun LocalLocation(enable: Boolean?, chooseCity: () -> Unit, onReady: () -> Unit) {
+    val activity = LocalActivity.current ?: return
+    val ready by rememberUpdatedState(onReady)
+    val completed = BirdPlace.completed
+    val initial = remember { completed }
+    var requested by rememberSaveable { mutableStateOf(false) }
+    var inSettings by rememberSaveable { mutableStateOf(false) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        denied = !granted
+        if (granted) BirdPlace.locate(activity, enable)
+    }
+    fun request() {
+        if (BirdPlace.granted(activity)) BirdPlace.locate(activity, enable)
+        else {
+            BirdPlace.cancel()
+            Permissions.recordRequest(activity, listOf(ACCESS_COARSE_LOCATION))
+            permission.launch(ACCESS_COARSE_LOCATION)
+        }
+    }
+    LaunchedEffect(completed) { if (completed != initial) ready() }
+    LaunchedEffect(Unit) {
+        if (!requested) {
+            requested = true
+            request()
+        }
+    }
+    LifecycleResumeEffect(activity) {
+        if (inSettings) {
+            inSettings = false
+            if (BirdPlace.granted(activity)) {
+                denied = false
+                BirdPlace.locate(activity, enable)
+            }
+        }
+        onPauseOrDispose { }
     }
     Column {
-        StatusLine(status)
-        if (step == LocationStep.Failed || manualAction != null) {
-            CardGroup {
-                if (step == LocationStep.Failed) {
-                    if (activity != null && context.checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-                        !activity.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION)) {
-                        row { p -> CoListItem("打开应用权限设置", p, onClick = { Permissions.open(activity, null) }) }
+        StatusLine(when {
+            denied -> "未获得位置权限"
+            BirdPlace.status.isNotBlank() -> BirdPlace.status
+            else -> "等待位置授权…"
+        })
+        CardGroup {
+            if (!BirdPlace.updating && (denied || BirdPlace.status.isNotBlank())) {
+                when {
+                    denied && !activity.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION) -> row { p ->
+                        ExternalRow("开启位置权限", p) {
+                            inSettings = true
+                            Permissions.open(activity, null)
+                        }
                     }
-                    row { p -> CoListItem("重新定位", p, onClick = { step = LocationStep.Request }) }
+                    !denied && !BirdPlace.locationOn(activity) -> row { p ->
+                        ExternalRow("打开手机定位", p) {
+                            inSettings = true
+                            activity.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        }
+                    }
+                    else -> row { p -> CoListItem("重新定位", p, onClick = ::request) }
                 }
-                row { p -> CoListItem("手动选择城市", p, trailing = CoTrailing.Status("选择", arrow = false),
-                    onClick = manualAction ?: { manual = true }) }
-                if (manualAction != null && Store.city.isNotBlank()) {
-                    row { p -> CoListItem("沿用上次的观鸟记录", p, summary = Store.city, onClick = {
-                        Store.setDawnOption(com.birdalarm.bird_alarm.LOCAL, true)
-                        ready()
-                    }) }
-                }
+            }
+            row { p -> CoListItem("选择城市", p, onClick = chooseCity) }
+            if (enable == true && !Store.seasonal && Store.city.isNotBlank()) {
+                row { p -> CoListItem("沿用上次的观鸟记录", p, summary = Store.city, onClick = {
+                    BirdPlace.cancel()
+                    Store.setDawnOption(LOCAL, true)
+                    ready()
+                }) }
             }
         }
     }
-    if (manual) CitySheet(onReady = onReady) { manual = false }
 }

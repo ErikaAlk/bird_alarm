@@ -72,6 +72,7 @@ import click.erikaalk.coloroskit.components.CoSegmentedButton
 import click.erikaalk.coloroskit.components.CoSwitch
 import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.components.CoTrailing
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetCancel
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.birdalarm.bird_alarm.AlarmPermission
@@ -207,7 +208,7 @@ private fun AlarmCard(alarm: BirdAlarm, switchLabel: String, onEdit: (BirdAlarm)
 
 /**
  * 新建 / 编辑闹钟的面板。多字段表单，明确提交：顶栏“取消 / 完成”（DESIGN §11.2）。
- * 闹钟是随手能重建的对象，删除不再确认（DESIGN §11.4）。
+ * 闹钟是随手能重建的对象，删除不确认，删后可以撤销（DESIGN §11.4）。
  */
 @Composable
 fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspend (BirdAlarm) -> Boolean) {
@@ -217,14 +218,18 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
     var noEarlyHour by rememberSaveable { mutableIntStateOf((existing?.noEarlyTime ?: BirdAlarm.DEFAULT_NO_EARLY).hour) }
     var noEarlyMinute by rememberSaveable { mutableIntStateOf((existing?.noEarlyTime ?: BirdAlarm.DEFAULT_NO_EARLY).minute) }
     var rule by rememberSaveable { mutableStateOf(existing?.rule ?: RepeatRule.Weekdays) }
-    var days by rememberSaveable { mutableStateOf(existing?.repeatDays?.toList().orEmpty()) }
+    var days by rememberSaveable { mutableStateOf(existing?.repeatDays?.sorted().orEmpty().ifEmpty { (1..7).toList() }) }
     var lead by rememberSaveable { mutableIntStateOf(existing?.lightLeadMinutes ?: BirdAlarm.DEFAULT_LIGHT_LEAD) }
     var label by rememberSaveable { mutableStateOf(existing?.label ?: BirdAlarm.DEFAULT_LABEL) }
     fun time() = LocalTime.of(hour, minute)
     fun noEarlyTime() = LocalTime.of(noEarlyHour, noEarlyMinute)
+    val draft = listOf(time(), noEarlyTime(), rule, days, lead, label).joinToString("|")
+    val initial = rememberSaveable { draft }
+    val missingDays = rule == RepeatRule.Weekdays && days.isEmpty()
 
-    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true, dirty = draft != initial) {
         val close = LocalCoBottomSheetClose.current
+        val cancel = LocalCoBottomSheetCancel.current
         // 退场动画结束前，按钮仍可能收到第二次点击。
         var closing by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
@@ -253,8 +258,8 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
         )
         CoPanelTitleBar(
             if (existing == null) "新建闹钟" else "编辑闹钟",
-            dismiss = CoBarAction("取消", onClick = { finish { true } }, text = "取消", enabled = !closing),
-            confirm = CoBarAction("完成", text = "完成", onClick = { finish(::save) }, enabled = !closing),
+            dismiss = CoBarAction("取消", onClick = cancel, text = "取消", enabled = !closing),
+            confirm = CoBarAction("完成", text = "完成", onClick = { finish(::save) }, enabled = !closing && !missingDays),
         )
         if (failed) Footer(Store.ALARM_WRITE_ERROR)
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = L.listBottomPadding)) {
@@ -323,7 +328,7 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
  * 「课表」是新概念，只在这里说一次。
  */
 private fun ruleDetail(rule: RepeatRule, days: Set<Int>, time: LocalTime, noEarlyTime: LocalTime): String = when (rule) {
-    RepeatRule.Weekdays -> weekdaysText(days)
+    RepeatRule.Weekdays -> if (days.isEmpty()) "请选择响铃的日子" else weekdaysText(days)
     RepeatRule.ChinaWorkdays -> "周末和法定节假日不响，调休补班日照常响"
     RepeatRule.ChinaHolidays -> "周末和法定节假日响，调休补班日不响"
     RepeatRule.ClassSchedule -> "有早八时 ${time.hhmm()} 响，其余工作日 ${noEarlyTime.hhmm()} 响。读不到课表时，工作日按早八时间响。"
