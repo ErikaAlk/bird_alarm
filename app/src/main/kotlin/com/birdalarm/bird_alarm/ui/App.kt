@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -20,7 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import click.erikaalk.coloroskit.components.CoFloatingButton
+import androidx.compose.ui.graphics.Brush
+import click.erikaalk.coloroskit.components.CoAccessory
 import click.erikaalk.coloroskit.components.CoFloatingNavigationBar
 import click.erikaalk.coloroskit.components.CoNavItem
 import click.erikaalk.coloroskit.components.CoSnackBarHost
@@ -44,9 +47,6 @@ private val N = CoTokens.FloatingNavBar
 /** 一级页面给悬浮底栏让出的高度（DESIGN §6：栏高 + 8dp，系统导航条和末尾 32dp 由 BirdPage 加）。 */
 private val TabBottom = N.height + N.toNavBar
 
-/** 悬浮按钮在底栏上方右侧，和底栏隔一个底栏上边距。 */
-private val FabBottom = N.height + N.toNavBar + N.barPaddingTop
-
 @Composable
 fun BirdAlarmApp() {
     val ringing = Store.ringingAsset
@@ -55,6 +55,7 @@ fun BirdAlarmApp() {
     // 正在编辑的闹钟：id，新建时为 ""
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val pager = rememberPagerState { Tab.entries.size }
+    val lists = Tab.entries.map { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     val push: (Route) -> Unit = { stack = stack + it }
@@ -86,9 +87,9 @@ fun BirdAlarmApp() {
                     null -> HorizontalPager(pager) { page ->
                         // 既能点底栏也能左右滑动翻页
                         when (Tab.entries[page]) {
-                            Tab.Alarms -> AlarmsScreen(TabBottom + CoTokens.Fab.size + N.barPaddingTop) { editing = it.id }
-                            Tab.Library -> LibraryScreen(TabBottom) { push(Route.Xeno) }
-                            Tab.Settings -> SettingsScreen(TabBottom, { push(Route.Permissions) }, { push(Route.About) })
+                            Tab.Alarms -> AlarmsScreen(TabBottom, lists[page]) { editing = it.id }
+                            Tab.Library -> LibraryScreen(TabBottom, lists[page]) { push(Route.Xeno) }
+                            Tab.Settings -> SettingsScreen(TabBottom, lists[page], { push(Route.Permissions) }, { push(Route.About) })
                         }
                     }
                     Route.Xeno -> XenoScreen(pop)
@@ -96,16 +97,32 @@ fun BirdAlarmApp() {
                     Route.About -> AboutScreen(pop)
                 }
             }
-            CoFloatingButton(
-                onClick = { editing = "" },
-                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = CoTokens.List.cardMarginH, bottom = FabBottom),
-                visible = route == null && pager.targetPage == Tab.Alarms.ordinal && !Store.alarmsReadOnly,
-                contentDescription = "新建闹钟",
-            )
+            if (route == null) {
+                val background = CoTokens.Color.bgGrouped.current
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .navigationBarsPadding().height(TabBottom + N.barPaddingTop)
+                        .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))),
+                )
+            }
             CoFloatingNavigationBar(
                 items = Tab.entries.map { t -> CoNavItem(t.label) { selected, tint -> GlyphIcon(t.glyph, tint, selected) } },
                 selectedIndex = pager.targetPage,
-                onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+                dispatchWhenAlreadySelected = true,
+                onSelect = { index ->
+                    scope.launch {
+                        if (pager.settledPage == index && !pager.isScrollInProgress) {
+                            lists[index].animateScrollToItem(0)
+                        } else {
+                            pager.animateScrollToPage(index)
+                        }
+                    }
+                },
+                endAccessory = if (route == null && pager.targetPage == Tab.Alarms.ordinal && !Store.alarmsReadOnly) {
+                    CoAccessory("新建闹钟", onClick = { editing = "" }, primary = true) {
+                        GlyphIcon(Glyph.Plus, it, size = CoTokens.Fab.iconSize)
+                    }
+                } else null,
                 visible = route == null,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )

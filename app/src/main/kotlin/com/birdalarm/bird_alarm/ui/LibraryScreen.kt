@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
@@ -84,7 +85,7 @@ import java.time.LocalDate
 private val L = CoTokens.List
 
 @Composable
-fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
+fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit) {
     val promptForKey = rememberApiKeyPrompt()
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
@@ -128,6 +129,7 @@ fun LibraryScreen(bottomExtra: Dp, onOpenXeno: () -> Unit) {
     }
     BirdPage(
         "鸟鸣",
+        state = state,
         bottomExtra = bottomExtra,
         actions = if (Store.libraryReadOnly) emptyList() else
             listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),

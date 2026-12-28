@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -70,7 +71,7 @@ private val L = CoTokens.List
 enum class SettingsSheet { Webhook, BindId, ApiKey }
 
 @Composable
-fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
+fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val s = Store.settings
     val scope = rememberCoroutineScope()
@@ -78,7 +79,7 @@ fun SettingsScreen(bottomExtra: Dp, onOpenPermissions: () -> Unit, onOpenAbout: 
     var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
     // 弹窗关掉回到前台时 refreshOnResume 会补推一次光闹钟
     val bluetoothAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
-    BirdPage("设置", bottomExtra = bottomExtra) {
+    BirdPage("设置", state = state, bottomExtra = bottomExtra) {
         item(key = "look") {
             CardGroup {
                 row { p -> MenuRow("深色模式", p, s.themeMode.label, ThemeMode.entries.map { m -> CoMenuItem(m.label, checked = m == s.themeMode) { Store.setThemeMode(m) } }) }
@@ -232,7 +233,7 @@ private fun TextSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    CoBottomSheet(onDismissRequest = onDismiss) {
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
             title,
@@ -334,6 +335,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 BodyText("每次响铃，闹钟都会从音库里随机选一段鸟鸣。醒来时，看看今天是哪只鸟叫醒了你。")
             }
         }
+        groupGap("sourceGap")
         item(key = "source") {
             CardGroup {
                 row { p -> ExternalRow("项目源码", p, "GitHub") { open("https://github.com/ErikaAlk/bird_alarm") } }
