@@ -116,6 +116,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **省电 vs 屏幕常亮**：`prepareAlarmWindow` 会加 `FLAG_KEEP_SCREEN_ON`，配合 `showWhenLocked` 会让本应用整夜强制亮屏（实测整夜掉电 ~50% 的元凶之一）。
   响铃结束必须 `releaseAlarmWindow` 清掉它（`ringing_asset` 变空时自动调，退到后台时再兜一次）。**只清这两个 flag，绝不动 `setShowWhenLocked` / `setTurnScreenOn`**，
   并且原生还在响（`ringing_asset` 非空）就不释放。
+- 响铃页背景用 `bgGrouped`。ColorOS 上次要按钮是半透明白色材质，放在纯白的 `bg` 上看不出底色。
 - 响铃开始时，页面（连同编辑面板、弹出菜单这些独立窗口）先拿出组合，否则会压在响铃页上面点不到。响铃中返回键不退出。
 - 正式闹钟到点后 60 秒内，若广播尚未送达，保留有效的原来源和已登记广播，重算后续时刻。等待读取课表期间若已开始响铃，用户编辑仍须更新后续正式队列。空队列只调用 `cancelRegular()`。
   闹钟编辑通过 `alarmEditLock` 串行提交，和音库共用 `recordWriteLock` 在后台确认写入，成功后才更改闹钟列表、贪睡和引擎排程。编辑锁不等待读课表、网络或蓝牙。
@@ -190,7 +191,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 仓库约定
 
-- `origin` = `ErikaAlk`（用户的 fork）；`upstream` = 原作者 `oastwy`。改动推到 `origin` 并在 `origin` 上开 PR，不直推默认分支。`gh` 默认仓库已设为 `ErikaAlk/bird_alarm`。
+- `origin` = `ErikaAlk`（用户的 fork）；`upstream` = 原作者 `ylmyg`。改动推到 `origin` 并在 `origin` 上开 PR，不直推默认分支。`gh` 默认仓库已设为 `ErikaAlk/bird_alarm`。
 - 每次改动同步 `README.md` 的「更新记录」（带日期 + 版本号，倒序置顶）与代码同提交。
 - 关于页有原作者致谢与免责说明，改关于页时务必保留。
 - `install.ps1` / `鸟瘾闹钟-修复方案.html` 在 `.gitignore` 里，是本地工具 / 文档。

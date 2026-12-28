@@ -131,7 +131,7 @@ fun RingScreen(asset: String, trigger: Long) {
     }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(c.bg.current).pointerInput(Unit) {
+        Modifier.fillMaxSize().background(c.bgGrouped.current).pointerInput(Unit) {
             val tracker = VelocityTracker()
             var crossedDuringDrag = false
             var lastMove = 0L
