@@ -120,7 +120,9 @@ object NativeAlarmPlayer {
     }
 
     private fun scheduleChorus(app: Context, lead: MediaPlayer) {
-        val paths = nativePrefs(app).getString(CHORUS_PATHS, null) ?: return
+        val prefs = nativePrefs(app)
+        if (!prefs.chorusEnabled()) return
+        val paths = prefs.getString(CHORUS_PATHS, null) ?: return
         for (voice in chorusVoices(paths.lines())) {
             val remaining = voice.delayMillis - (SystemClock.elapsedRealtime() - fadeStartedAt)
             fadeHandler.postDelayed({
@@ -137,7 +139,7 @@ object NativeAlarmPlayer {
         val pool = dawnPool(context)
         val lead = pool.random()
         val editor = prefs.edit().putString("ringing_asset", lead).remove(CHORUS_PATHS)
-        if (prefs.getBoolean(CHORUS, false)) {
+        if (prefs.chorusEnabled()) {
             val species = prefs.getString("sound_species", null)?.let(::JSONObject)
             val paths = chorusPaths(lead, pool, species)
             if (paths.isNotEmpty()) editor.putString(CHORUS_PATHS, paths.joinToString("\n"))

@@ -51,6 +51,9 @@ internal fun SharedPreferences.Editor.calendar(city: String, months: Map<Int, Se
 
 internal fun SharedPreferences.localSpecies(month: Int) = getStringSet(monthKey(month), null).orEmpty()
 
+// 旧版可能同时开启两项。首次解锁前响铃也按单鸟挑战处理。
+internal fun SharedPreferences.chorusEnabled() = getBoolean(CHORUS, false) && !getBoolean(QUIZ, false)
+
 internal fun selectSpecies(paths: List<String>, species: JSONObject, nearby: Set<String>?): List<String> {
     if (nearby == null) return paths
     val groups = paths.groupBy { species.optString(it) }
@@ -63,6 +66,6 @@ internal fun dawnPool(context: Context): List<String> {
     val names = JSONObject(prefs.getString("sound_species", "{}")!!)
     val local = if (prefs.getBoolean(LOCAL, false)) prefs.localSpecies(LocalDate.now().monthValue) else null
     val pool = selectSpecies(ringablePool(context), names, local)
-    if (!prefs.getBoolean(CHORUS, false)) return pool
+    if (!prefs.chorusEnabled()) return pool
     return pool.groupBy { names.optString(it).ifBlank { it } }.values.map { it.random() }
 }
