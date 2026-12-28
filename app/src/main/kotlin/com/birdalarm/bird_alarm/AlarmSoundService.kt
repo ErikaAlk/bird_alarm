@@ -226,7 +226,9 @@ class AlarmSoundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val contentText =
-            if (isRinging) {
+            if (isRinging && nativePrefs(this).getBoolean(QUIZ, false)) {
+                "可以直接关闭闹钟或贪睡"
+            } else if (isRinging) {
                 "正在叫的是“${currentBirdName()}”"
             } else if (triggerAtMillis > 0) {
                 "倒计时结束后响铃"

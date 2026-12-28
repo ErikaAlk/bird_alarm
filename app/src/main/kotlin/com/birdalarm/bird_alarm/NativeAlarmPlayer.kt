@@ -44,20 +44,25 @@ internal fun ringablePool(context: Context): List<String> {
 
 object NativeAlarmPlayer {
     private var player: MediaPlayer? = null
-    private var interruptedAsset: String? = null
+    private val companions = mutableSetOf<MediaPlayer>()
+    private const val CHORUS_PATHS = "ringing_chorus"
+    private data class InterruptedSong(val lead: String, val chorus: String?)
+    private var interruptedSong: InterruptedSong? = null
 
     fun onProcessStart(context: Context) {
         val prefs = nativePrefs(context)
-        interruptedAsset = prefs.getString("ringing_asset", null)
-        prefs.edit().remove("ringing_asset").remove("launch_alarm").apply()
+        interruptedSong = prefs.getString("ringing_asset", null)?.let {
+            InterruptedSong(it, prefs.getString(CHORUS_PATHS, null))
+        }
+        prefs.edit().remove("ringing_asset").remove(CHORUS_PATHS).remove("launch_alarm").apply()
     }
 
     fun restoreInterrupted(context: Context): Boolean {
-        val asset = interruptedAsset ?: return false
-        interruptedAsset = null
+        val song = interruptedSong ?: return false
+        interruptedSong = null
         val prefs = nativePrefs(context)
         if (prefs.getLong(AlarmSoundService.SNOOZE_UNTIL, 0L) != 0L || prefs.contains("ringing_asset")) return false
-        prefs.edit().putString("ringing_asset", asset).apply()
+        prefs.edit().putString("ringing_asset", song.lead).putString(CHORUS_PATHS, song.chorus).apply()
         return true
     }
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -69,7 +74,6 @@ object NativeAlarmPlayer {
     private const val FADE_START_VOLUME = 0.08f
     private const val FADE_STEP_MILLIS = 200L
     private val fadeHandler = Handler(Looper.getMainLooper())
-    private var fadeRunnable: Runnable? = null
     private var restart: Runnable? = null
     private var fadeStartedAt = 0L
     private var fadeSeconds = 0
@@ -89,39 +93,57 @@ object NativeAlarmPlayer {
 
     private fun fadeVolume(ratio: Float) = FADE_START_VOLUME + (1f - FADE_START_VOLUME) * ratio * ratio
 
-    private fun startFadeIn(mediaPlayer: MediaPlayer) {
-        cancelFade()
+    private fun volumeFor(voice: ChorusVoice?): Float {
+        val volume = fadeVolume(fadeProgress())
+        return voice?.volume(SystemClock.elapsedRealtime() - fadeStartedAt, volume) ?: volume
+    }
+
+    private fun startFadeIn(mediaPlayer: MediaPlayer, voice: ChorusVoice?) {
         val runnable = object : Runnable {
             override fun run() {
                 // 只给「当前这一轮」的播放器调音：铃声已被换掉/停掉时立刻收手。
-                if (player !== mediaPlayer) return
-                val ratio = fadeProgress()
-                val volume = fadeVolume(ratio)
+                if (player !== mediaPlayer && mediaPlayer !in companions) return
+                val volume = volumeFor(voice)
                 try {
                     mediaPlayer.setVolume(volume, volume)
                 } catch (_: Exception) {
                     return // 播放器已释放
                 }
-                if (ratio < 1f) fadeHandler.postDelayed(this, FADE_STEP_MILLIS)
+                if (volume < (voice?.gain ?: 1f)) fadeHandler.postDelayed(this, FADE_STEP_MILLIS)
             }
         }
-        fadeRunnable = runnable
         fadeHandler.postDelayed(runnable, FADE_STEP_MILLIS)
     }
 
-    private fun cancelFade() {
-        fadeRunnable?.let { fadeHandler.removeCallbacks(it) }
-        fadeRunnable = null
+    private fun releaseCompanion(mp: MediaPlayer) {
+        if (companions.remove(mp)) mp.release()
+    }
+
+    private fun scheduleChorus(app: Context, lead: MediaPlayer) {
+        val paths = nativePrefs(app).getString(CHORUS_PATHS, null) ?: return
+        for (voice in chorusVoices(paths.lines())) {
+            val remaining = voice.delayMillis - (SystemClock.elapsedRealtime() - fadeStartedAt)
+            fadeHandler.postDelayed({
+                if (player === lead) playCompanion(app, voice)
+            }, remaining.coerceAtLeast(0L))
+        }
     }
 
     // 决定本轮响铃的鸟鸣并持久化（若已决定则复用）。在建通知前调用，确保通知能显示正确鸟名。
     fun ensureRingingAsset(context: Context): String {
-        interruptedAsset = null
+        interruptedSong = null
         val prefs = nativePrefs(context)
         prefs.getString("ringing_asset", null)?.let { return it }
-        return ringablePool(context).random().also {
-            prefs.edit().putString("ringing_asset", it).apply()
+        val pool = dawnPool(context)
+        val lead = pool.random()
+        val editor = prefs.edit().putString("ringing_asset", lead).remove(CHORUS_PATHS)
+        if (prefs.getBoolean(CHORUS, false)) {
+            val species = prefs.getString("sound_species", null)?.let(::JSONObject)
+            val paths = chorusPaths(lead, pool, species)
+            if (paths.isNotEmpty()) editor.putString(CHORUS_PATHS, paths.joinToString("\n"))
         }
+        editor.apply()
+        return lead
     }
 
     fun start(context: Context) {
@@ -177,13 +199,44 @@ object NativeAlarmPlayer {
         mp.setOnCompletionListener { interrupted(it, false) }
     }
 
+    private fun playCompanion(app: Context, voice: ChorusVoice) {
+        playRecording(app, voice.path, voice) { mp ->
+            companions.add(mp)
+            mp.setOnErrorListener { failed, _, _ ->
+                releaseCompanion(failed)
+                true
+            }
+            mp.setOnCompletionListener(::releaseCompanion)
+        }
+    }
+
     private fun play(appContext: Context, assetPath: String, trigger: Long, canRestart: Boolean) {
-        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        try {
-            val mediaPlayer = MediaPlayer()
+        playRecording(appContext, assetPath, null) { mediaPlayer ->
             player = mediaPlayer
-            audioManager.requestAudioFocus(focus)
+            appContext.getSystemService(AudioManager::class.java).requestAudioFocus(focus)
             monitor(mediaPlayer, appContext, trigger, canRestart)
+        }
+    }
+
+    private fun playRecording(
+        appContext: Context,
+        assetPath: String,
+        voice: ChorusVoice?,
+        register: (MediaPlayer) -> Unit,
+    ) {
+        var created: MediaPlayer? = null
+        fun startPlayback(action: () -> Unit) {
+            try {
+                action()
+            } catch (_: Exception) {
+                // 伴奏独立准备和释放，音频焦点与响铃状态只由主鸟控制。
+                if (voice == null) stop(appContext) else created?.let(::releaseCompanion)
+            }
+        }
+        startPlayback {
+            val mediaPlayer = MediaPlayer()
+            created = mediaPlayer
+            register(mediaPlayer)
             mediaPlayer.setAudioAttributes(attributes)
             mediaPlayer.isLooping = true
             try {
@@ -196,7 +249,8 @@ object NativeAlarmPlayer {
                         mediaPlayer.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (voice != null) throw failure
                 try {
                     val file = File(appContext.createDeviceProtectedStorageContext().cacheDir, assetPath.substringAfterLast('/'))
                     appContext.assets.open(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use { input ->
@@ -210,20 +264,29 @@ object NativeAlarmPlayer {
                     mediaPlayer.setDataSource(appContext, uri)
                 }
             }
-            // 渐响开着就从很轻开始、随后爬到满音量；关着则维持原来「一上来就最大声」的行为。
-            val initialVolume = fadeVolume(fadeProgress())
-            mediaPlayer.setVolume(initialVolume, initialVolume)
-            mediaPlayer.prepare()
-            mediaPlayer.start()
-            if (fadeSeconds > 0) startFadeIn(mediaPlayer)
-        } catch (_: Exception) {
-            // 启动失败时释放本轮资源，服务销毁时可能已有下一轮响铃，不能留到那时再清理。
-            stop(appContext)
+            fun begin() {
+                val initialVolume = volumeFor(voice)
+                mediaPlayer.setVolume(initialVolume, initialVolume)
+                mediaPlayer.start()
+                if (fadeSeconds > 0 || voice != null) startFadeIn(mediaPlayer, voice)
+            }
+            if (voice == null) {
+                mediaPlayer.prepare()
+                begin()
+                scheduleChorus(appContext, mediaPlayer)
+            } else {
+                mediaPlayer.setOnPreparedListener { ready ->
+                    if (ready in companions) startPlayback(::begin)
+                }
+                mediaPlayer.prepareAsync()
+            }
         }
     }
 
     private fun releasePlayer(context: Context) {
-        cancelFade()
+        fadeHandler.removeCallbacksAndMessages(null)
+        companions.forEach { it.release() }
+        companions.clear()
         player?.run {
             player = null
             try {
@@ -236,12 +299,13 @@ object NativeAlarmPlayer {
     }
 
     fun stop(context: Context) {
-        interruptedAsset = null
+        interruptedSong = null
         cancelRestart()
         releasePlayer(context)
         nativePrefs(context)
             .edit()
             .remove("ringing_asset")
+            .remove(CHORUS_PATHS)
             .putBoolean("launch_alarm", false)
             .apply()
     }

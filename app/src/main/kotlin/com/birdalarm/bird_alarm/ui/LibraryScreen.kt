@@ -1,6 +1,7 @@
 package com.birdalarm.bird_alarm.ui
 
 import android.graphics.BitmapFactory
+import android.util.Patterns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -15,12 +16,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +47,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +58,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import click.erikaalk.coloroskit.components.CoBarAction
+import click.erikaalk.coloroskit.components.CoAlertDialog
+import click.erikaalk.coloroskit.components.CoBottomSheet
+import click.erikaalk.coloroskit.components.CoButtonType
+import click.erikaalk.coloroskit.components.CoDialogButton
+import click.erikaalk.coloroskit.components.CoDialogButtonRole
+import click.erikaalk.coloroskit.components.CoPanelTitleBar
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
 import click.erikaalk.coloroskit.components.CoCard
@@ -71,6 +83,8 @@ import com.birdalarm.bird_alarm.BirdName
 import com.birdalarm.bird_alarm.BirdSound
 import com.birdalarm.bird_alarm.PhotoResult
 import com.birdalarm.bird_alarm.PhotoStatus
+import com.birdalarm.bird_alarm.RecordingCredit
+import com.birdalarm.bird_alarm.displayCredit
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.alternateNames
 import com.birdalarm.bird_alarm.filterNames
@@ -162,6 +176,7 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
                 itemsIndexed(results, key = { _, b -> "sp:" + b.sci }) { i, bird -> SpeciesRow(bird, positionOf(i, results.size), promptForKey) }
             }
         }
+        if (term.isEmpty()) seasonalRows(today.monthValue, promptForKey)
         if (daily != null) {
             item(key = "dailyTitle") { CoCategoryTitle("每日一鸟") }
             item(key = "daily:" + daily.sci) { DailyBirdCard(daily, promptForKey) }
@@ -172,7 +187,10 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
             item(key = "libraryTitle") { CoCategoryTitle(if (recordings.isEmpty()) "音库" else "其他录音") }
             recordingRows(other, searching = false)
         }
-        if (!Store.libraryReadOnly) item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时从能离线播放的里面随机抽一条") }
+        if (!Store.libraryReadOnly) {
+            item(key = "clearLibrary") { ClearLibrary(library) }
+            item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时随机播放可用的本机录音") }
+        }
     }
 }
 
@@ -197,7 +215,7 @@ private fun PlayState(playing: Boolean) {
 
 /** 名录搜索结果：音库里已经有就点按试听，没有就点按下载一条回来。 */
 @Composable
-private fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: () -> Unit) {
+internal fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: () -> Unit) {
     val sound = Store.soundFor(bird)
     val key = "species-${bird.sci}"
     val downloading = isDownloading(key)
@@ -227,9 +245,15 @@ fun SoundRow(
     ordinal: Int? = null,
 ) {
     val downloading = isDownloading(sound.id)
+    var details by remember(sound.id) { mutableStateOf(false) }
+    if (details) RecordingDetails(sound) { details = false }
     val number = ordinal?.let { "第 $it 条" }
     fun actionLabel(action: String) = if (number == null) action else "$action，${sound.cnName}，$number"
-    CoCardRow(position, onClick = onReplace ?: { Store.togglePreview(sound, fromSearch) }, enabled = sound.playable || (onReplace != null && !downloading)) {
+    CoCardRow(position, onClick = when {
+        onReplace != null && !downloading -> onReplace
+        sound.playable -> ({ Store.togglePreview(sound, fromSearch) })
+        else -> ({ details = true })
+    }) {
         Column(Modifier.weight(1f)) {
             RowTitle(sound.cnName)
             val names = alternateNames(sound.cnName, sound.enName, sound.sciName)
@@ -237,6 +261,7 @@ fun SoundRow(
             val source = if (sound.localMissing) "本地文件不可用" else sound.source
             RowText(metaText(listOfNotNull(number, source)), maxLines = 1)
         }
+        IconButton(Glyph.ChevronDown, actionLabel("录音详情"), { details = true })
         if (onAdd != null && !Store.libraryReadOnly) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
@@ -244,6 +269,91 @@ fun SoundRow(
             !Store.libraryReadOnly && sound.url != null && sound.localPath == null -> IconButton(Glyph.Download, actionLabel("下载到本机"), { Store.download(sound) })
         }
         if (sound.playable) PlayState(Store.previewing == sound.id)
+    }
+}
+
+private fun isWebLink(value: String) =
+    (value.startsWith("https://") || value.startsWith("http://")) && Patterns.WEB_URL.matcher(value).matches()
+
+@Composable
+private fun CreditRow(title: String, value: String, position: CoCardPosition, link: Boolean = false) {
+    val handler = LocalUriHandler.current
+    val clickable = link && isWebLink(value)
+    CoCardRow(position, onClick = if (clickable) ({ handler.openUri(value) }) else null) {
+        Column(Modifier.weight(1f)) {
+            RowTitle(title)
+            RowText(metaText(listOf(value.ifBlank { "未注明" })), maxLines = Int.MAX_VALUE)
+        }
+        if (clickable) GlyphIcon(Glyph.External, CoTokens.Color.label2.current)
+    }
+}
+
+@Composable
+internal fun RecordingDetails(sound: BirdSound, onDismiss: () -> Unit) {
+    val editable = !sound.builtIn && !Store.libraryReadOnly && sound in Store.library
+    val credit = sound.displayCredit()
+    var editing by rememberSaveable(sound.id) { mutableStateOf(false) }
+    var deleting by remember(sound.id) { mutableStateOf(false) }
+    var recordist by rememberSaveable(sound.id) { mutableStateOf(credit.recordist) }
+    var source by rememberSaveable(sound.id) { mutableStateOf(credit.sourceUrl) }
+    var license by rememberSaveable(sound.id) { mutableStateOf(credit.licenseUrl) }
+    val draft = RecordingCredit(recordist.trim(), source.trim(), license.trim())
+    val sourceError = draft.sourceUrl.isNotEmpty() && !isWebLink(draft.sourceUrl)
+    val licenseError = draft.licenseUrl.isNotEmpty() && !isWebLink(draft.licenseUrl)
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+        val close = LocalCoBottomSheetClose.current
+        val dismiss = if (editing) "取消" else "关闭"
+        CoPanelTitleBar(
+            "录音详情",
+            dismiss = CoBarAction(dismiss, close, text = dismiss),
+            confirm = when {
+                !editable -> null
+                !editing -> CoBarAction("编辑", { editing = true }, text = "编辑")
+                else -> CoBarAction("保存", {
+                    Store.updateCredit(sound, draft)
+                    close()
+                }, text = "保存", enabled = !sourceError && !licenseError && draft != credit)
+            },
+        )
+        Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = L.listBottomPadding)) {
+            CoCategoryTitle(sound.cnName)
+            if (editing && editable) {
+                val errorText = "请填写以 https:// 或 http:// 开头的完整网址"
+                CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
+                    CoTextField(recordist, { recordist = it }, label = "录音者")
+                    CoTextField(source, { source = it }, label = "来源链接", error = if (sourceError) errorText else null)
+                    CoTextField(license, { license = it }, label = "许可协议链接", error = if (licenseError) errorText else null)
+                }
+            } else {
+                CardGroup {
+                    row { CreditRow("录音者", credit.recordist, it) }
+                    row { CreditRow("来源 · ${sound.source}", credit.sourceUrl, it, link = true) }
+                    row { CreditRow(if (credit.licenseUrl.isEmpty()) "许可协议" else credit.licenseName, credit.licenseUrl, it, link = true) }
+                }
+                if (editable) {
+                    Spacer(Modifier.height(L.groupTop))
+                    CoButton(
+                        "删除录音", { deleting = true }, Modifier.fillMaxWidth().padding(horizontal = L.cardMarginH),
+                        type = CoButtonType.Secondary, textColor = CoTokens.Color.error.current,
+                    )
+                }
+            }
+        }
+        if (deleting && editable) {
+            CoAlertDialog(
+                onDismissRequest = { deleting = false },
+                title = "删除「${sound.cnName}」的这条录音？",
+                message = if (sound.localPath != null) "应用内的录音文件将被删除，无法恢复。" else "这条在线录音将从音库中移除。",
+                buttons = listOf(
+                    CoDialogButton("取消") { deleting = false },
+                    CoDialogButton("删除", CoDialogButtonRole.Danger) {
+                        deleting = false
+                        Store.deleteSounds(listOf(sound))
+                        close()
+                    },
+                ),
+            )
+        }
     }
 }
 
