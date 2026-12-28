@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import click.erikaalk.coloroskit.coThemeColor
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -51,7 +49,6 @@ import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
 import com.birdalarm.bird_alarm.AlarmControl
-import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.Http
 import com.birdalarm.bird_alarm.AlarmSoundService
 import kotlinx.coroutines.delay
@@ -71,7 +68,7 @@ private val L = CoTokens.List
 enum class SettingsSheet { Webhook, BindId, ApiKey, City }
 
 @Composable
-fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
+fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit, onSetup: () -> Unit) {
     val context = LocalContext.current
     val s = Store.settings
     val scope = rememberCoroutineScope()
@@ -148,6 +145,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
             CardGroup {
                 row { p -> CoListItem("云端备份", p, trailing = CoTrailing.Arrow, onClick = { click.erikaalk.backup.CloudBackup.open(context) }) }
                 row { p -> CoListItem("权限自检", p, trailing = CoTrailing.Arrow, onClick = onOpenPermissions) }
+                row { p -> CoListItem("重新进入引导", p, trailing = CoTrailing.Arrow, onClick = onSetup) }
                 row { p ->
                     val at = AlarmSoundService.testAt
                     if (at == 0L && rememberMinuteValue { AlarmControl.snoozePending(context) }.value) {
@@ -262,6 +260,7 @@ private fun TextSheet(
                 )
             }
             Footer(footer)
+            if (title == "xeno-canto API Key") AccountLink()
         }
     }
 }
@@ -273,37 +272,10 @@ private fun TextSheet(
 @Composable
 fun PermissionScreen(onBack: () -> Unit) {
     val activity = LocalActivity.current ?: return
-    var version by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(Unit) {
-        version++
-        onPauseOrDispose { }
-    }
-    val status = remember(version, Store.alarms, Store.settings.lightSync) { Permissions.status(activity) }
-    val noProvider = remember(version, status) {
-        status[AlarmPermission.Schedule] == false && !Permissions.hasScheduleProvider(activity)
-    }
-    val missing = status.count { !it.value }
+    val permissions = rememberPermissionChecks(activity)
     BirdPage("权限自检", onBack = onBack) {
-        item(key = "status") { StatusLine(if (missing == 0) "所需权限已全部开启" else "有 $missing 项未开启") }
-        item(key = "list") {
-            CardGroup {
-                status.forEach { (perm, granted) ->
-                    val unavailable = perm == AlarmPermission.Schedule && noProvider
-                    row { p ->
-                        CoListItem(
-                            perm.title, p,
-                            summary = if (unavailable) "请安装或启用 Cadence。读不到课表时，工作日按早八时间响铃。" else perm.purpose,
-                            trailing = when {
-                                unavailable -> CoTrailing.Status("不可用", arrow = false)
-                                granted -> CoTrailing.Status("已开启", arrow = false)
-                                else -> CoTrailing.Status("去开启")
-                            },
-                            onClick = if (granted || unavailable) null else ({ Permissions.open(activity, perm) }),
-                        )
-                    }
-                }
-            }
-        }
+        item(key = "status") { StatusLine(permissions.summary) }
+        item(key = "list") { PermissionList(activity, permissions) }
         groupGap("detailsGap")
         item(key = "details") {
             CardGroup { row { p -> ExternalRow("应用详情", p) { Permissions.open(activity, null) } } }

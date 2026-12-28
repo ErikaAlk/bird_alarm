@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -17,7 +15,6 @@ import com.birdalarm.bird_alarm.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 @Composable
 internal fun DawnSettings(chooseCity: () -> Unit) {
@@ -47,7 +44,7 @@ internal fun DawnSettings(chooseCity: () -> Unit) {
 }
 
 @Composable
-internal fun CitySheet(dismiss: () -> Unit) {
+internal fun CitySheet(onReady: () -> Unit = {}, dismiss: () -> Unit) {
     var term by remember { mutableStateOf("") }
     var cities by remember { mutableStateOf(emptyList<BirdCity>()) }
     var status by remember { mutableStateOf("") }
@@ -62,7 +59,7 @@ internal fun CitySheet(dismiss: () -> Unit) {
             busy = true
             status = "正在查询…"
             scope.launch {
-                try {
+                queryData({ status = it }) {
                     if (city == null) {
                         cities = withContext(Dispatchers.IO) { findCities(term) }
                         status = if (cities.isEmpty()) "未找到城市，请使用拼音或英文名称" else "选择城市并启用筛选"
@@ -73,16 +70,12 @@ internal fun CitySheet(dismiss: () -> Unit) {
                         if (months.values.all { it.isEmpty() }) status = "附近暂无观鸟记录，请选择其他城市"
                         else {
                             Store.useCity(city, months)
+                            onReady()
                             close()
                         }
                     }
-                } catch (e: IOException) {
-                    status = "查询失败，${e.userMessage()}，请重试"
-                } catch (e: org.json.JSONException) {
-                    status = "无法读取查询结果，请稍后重试"
-                } finally {
-                    busy = false
                 }
+                busy = false
             }
         }
         CoPanelTitleBar("所在地", dismiss = CoBarAction("取消", onClick = close, text = "取消"),
@@ -101,17 +94,6 @@ internal fun CitySheet(dismiss: () -> Unit) {
                 CoListItem(city.name, positionOf(i, cities.size), enabled = !busy, onClick = { request(city) })
             }
         }
-    }
-}
-
-internal fun LazyListScope.seasonalRows(month: Int, promptForKey: () -> Unit) {
-    if (!Store.seasonal) return
-    val species = Store.calendar[month].orEmpty()
-    val missing = Store.names.asSequence().filter { it.sci in species && Store.soundFor(it)?.nativeRef == null }.take(5).toList()
-    if (missing.isEmpty()) return
-    item(key = "nearbyTitle") { CoCategoryTitle("当地 ${month} 月可见的鸟") }
-    itemsIndexed(missing, key = { _, bird -> "nearby:" + bird.sci }) { index, bird ->
-        SpeciesRow(bird, positionOf(index, missing.size), promptForKey)
     }
 }
 

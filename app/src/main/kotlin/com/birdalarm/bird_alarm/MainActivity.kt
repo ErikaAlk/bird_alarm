@@ -48,8 +48,6 @@ class MainActivity : ComponentActivity() {
         Store.onRinging(AlarmControl.ringingAsset(this))
         AlarmControl.clearPendingLaunch(this)
         if (launchedByAlarm && Store.ringingAsset != null) prepareAlarmWindow()
-        // 缺的权限每次打开引导一个（响铃时不弹，免得设置页盖住响铃页）
-        if (Store.ringingAsset == null && savedInstanceState == null) Permissions.requestMissing(this)
 
         lifecycleScope.launch {
             snapshotFlow { Store.ringingAsset != null }.collect { ringing -> if (ringing) prepareAlarmWindow() else releaseAlarmWindow() }

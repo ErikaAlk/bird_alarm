@@ -1,0 +1,41 @@
+package com.birdalarm.bird_alarm
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+
+class SetupCatalogTest {
+    @Test fun firstLaunchUpgradeAndResumptionAreSeparate() {
+        assertEquals(SetupStep.Permissions, initialStep(null, false))
+        assertEquals(SetupStep.Done, initialStep(null, true))
+        for (step in SetupStep.entries) assertEquals(step, initialStep(step.name, true))
+    }
+
+    @Test fun availableFilesRequireARecordingIdAndADownloadLink() {
+        val page = JSONObject().put("id", 1102893).put("url", "//xeno-canto.org/1102893")
+        assertNull(recordingUrl(page))
+        assertNull(recordingUrl(page.put("file", JSONObject.NULL)))
+        assertNull(recordingUrl(page.put("file", " ")))
+        assertNull(recordingUrl(page.put("file", "file:///audio")))
+        assertEquals("https://xeno-canto.org/1102893/download", recordingUrl(page.put("file", "//xeno-canto.org/1102893/download")))
+        assertNull(recordingUrl(page.put("id", 0)))
+    }
+
+    @Test fun residentBirdsAppearOnceAndCurrentMonthComesFirst() {
+        val names = BirdAlarmAssets.starters.map { BirdName(it.sciName, it.cnName, it.cnName, it.enName) }
+        val calendar = mapOf(6 to setOf(names[0].sci, names[1].sci), 12 to setOf(names[1].sci))
+        assertEquals(listOf(names[1], names[0]), localCandidates(names + names, calendar, 12))
+        assertTrue(localCandidates(names, emptyMap(), 1).isEmpty())
+    }
+
+    @Test fun dailyBirdCannotSelectMissingOrUnverifiedStreamingAudio() {
+        val sounds = BirdAlarmAssets.starters.take(3)
+        val names = sounds.map { BirdName(it.sciName, it.cnName, it.cnName, it.enName) }
+        val missing = sounds[0].copy(assetPath = null, localPath = "/missing", localMissing = true)
+        val online = sounds[1].copy(assetPath = null, url = "https://xeno-canto.org/1102893/download")
+        val day = LocalDate.of(2026, 12, 28)
+        assertNull(pickDailyBird(offlineBirds(names, listOf(missing, online)), day))
+        assertEquals(names[2], pickDailyBird(offlineBirds(names, listOf(missing, online, sounds[2])), day))
+    }
+}
