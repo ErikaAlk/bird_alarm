@@ -2,6 +2,8 @@ package com.birdalarm.bird_alarm.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,10 +22,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import click.erikaalk.coloroskit.components.CoAccessory
 import click.erikaalk.coloroskit.components.CoFloatingNavigationBar
 import click.erikaalk.coloroskit.components.CoNavItem
 import click.erikaalk.coloroskit.components.CoSnackBarHost
+import click.erikaalk.coloroskit.motion.CoNavHost
+import click.erikaalk.coloroskit.motion.CoPageTransitions
+import click.erikaalk.coloroskit.motion.coPageHost
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.birdalarm.bird_alarm.Permissions
 import com.birdalarm.bird_alarm.SetupStep
@@ -36,8 +45,10 @@ private enum class Tab(val label: String, val glyph: Glyph) {
     Settings("设置", Glyph.Settings),
 }
 
-/** 二级页面。都从一级页面往下进，一根栈就够。 */
+/** 二级页面，都从一级页面进入。 */
 enum class Route { Xeno, Permissions, About, LocalBirds, Setup }
+
+private const val TABS = "tabs"
 
 private val N = CoTokens.FloatingNavBar
 
@@ -48,23 +59,21 @@ private val TabBottom = N.height + N.toNavBar
 fun BirdAlarmApp() {
     val ringing = Store.ringingAsset
     val holder = rememberSaveableStateHolder()
-    var stack by rememberSaveable { mutableStateOf(listOf<Route>()) }
+    val nav = rememberNavController()
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
     // 正在编辑的闹钟：id，新建时为 ""
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val pager = rememberPagerState { Tab.entries.size }
-    val lists = Tab.entries.map { rememberLazyListState() }
+    val states = Tab.entries.map { rememberLazyListState() }
+    val lists = remember { states }
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
-    val push: (Route) -> Unit = { stack = stack + it }
-    val pop: () -> Unit = {
-        if (stack.lastOrNull() == Route.Xeno) Store.cancelSearch()
-        stack.lastOrNull()?.let { holder.removeState(it.name) }
-        stack = stack.dropLast(1)
-    }
+    // 转场期间连点只响应第一次
+    val push: (Route) -> Unit = { if (nav.currentDestination?.route == TABS) nav.navigate(it.name) }
+    val pop: () -> Unit = { if (nav.currentDestination?.route != TABS) nav.popBackStack() }
 
     // 开始响铃时收掉编辑面板，响完不再弹回来
     LaunchedEffect(ringing) { if (ringing != null) editing = null }
-    BackHandler(enabled = ringing == null && stack.isNotEmpty(), onBack = pop)
     // 响铃中返回键不退出：响铃页只能关闭或贪睡
     BackHandler(enabled = ringing != null) { }
 
@@ -73,54 +82,57 @@ fun BirdAlarmApp() {
             // 响铃页盖住整个应用。页面（连同面板、弹出菜单这些独立窗口）先拿出组合，否则会压在响铃页上面点不到
             val trigger = Store.ringingTrigger
             key(trigger) { RingScreen(ringing, trigger) }
-        } else if (Store.setupStep != SetupStep.Done) {
-            SetupScreen()
-            CoSnackBarHost(Store.snackbar, Modifier.align(Alignment.BottomCenter))
         } else {
-            val route = stack.lastOrNull()
             LaunchedEffect(route, pager.settledPage) {
                 Store.stopPreview()
-                if (route == Route.Xeno || pager.settledPage == Tab.Library.ordinal) Store.ensureNames()
+                if (route != Route.Xeno.name) Store.cancelSearch()
+                if (route == Route.Xeno.name || pager.settledPage == Tab.Library.ordinal) Store.ensureNames()
             }
-            holder.SaveableStateProvider(route?.name ?: "tabs") {
-                when (route) {
-                    null -> HorizontalPager(pager) { page ->
-                        // 既能点底栏也能左右滑动翻页
-                        when (Tab.entries[page]) {
-                            Tab.Alarms -> AlarmsScreen(TabBottom, lists[page]) { editing = it.id }
-                            Tab.Library -> LibraryScreen(TabBottom, lists[page], { push(Route.LocalBirds) }) { push(Route.Xeno) }
-                            Tab.Settings -> SettingsScreen(TabBottom, lists[page], { push(Route.Permissions) },
-                                { push(Route.About) }, { push(Route.Setup) }, { push(Route.LocalBirds) })
+            // 响铃页收起后恢复原来的页面和滚动位置
+            AnimatedContent(Store.setupStep == SetupStep.Done, Modifier.coPageHost(),
+                transitionSpec = { CoPageTransitions.enter() togetherWith CoPageTransitions.exit() }, label = "离开引导") { ready ->
+                if (!ready) SetupScreen()
+                else holder.SaveableStateProvider("pages") { CoNavHost(nav, TABS) {
+                    composable(TABS) {
+                        Box(Modifier.fillMaxSize().background(CoTokens.Color.bgGrouped.current)) {
+                            HorizontalPager(pager) { page ->
+                                // 既能点底栏也能左右滑动翻页
+                                when (Tab.entries[page]) {
+                                    Tab.Alarms -> AlarmsScreen(TabBottom, lists[page]) { editing = it.id }
+                                    Tab.Library -> LibraryScreen(TabBottom, lists[page], { push(Route.LocalBirds) }) { push(Route.Xeno) }
+                                    Tab.Settings -> SettingsScreen(TabBottom, lists[page], { push(Route.Permissions) },
+                                        { push(Route.About) }, { push(Route.Setup) }, { push(Route.LocalBirds) })
+                                }
+                            }
+                            CoFloatingNavigationBar(
+                                items = Tab.entries.map { t -> CoNavItem(t.label) { selected, tint -> GlyphIcon(t.glyph, tint, selected) } },
+                                selectedIndex = pager.targetPage,
+                                dispatchWhenAlreadySelected = true,
+                                onSelect = { index ->
+                                    scope.launch {
+                                        if (pager.settledPage == index && !pager.isScrollInProgress) {
+                                            lists[index].animateScrollToItem(0)
+                                        } else {
+                                            pager.animateScrollToPage(index)
+                                        }
+                                    }
+                                },
+                                endAccessory = if (pager.targetPage == Tab.Alarms.ordinal && !Store.alarmsReadOnly) {
+                                    CoAccessory("新建闹钟", onClick = { editing = "" }, primary = true) {
+                                        GlyphIcon(Glyph.Plus, it, size = CoTokens.Fab.iconSize)
+                                    }
+                                } else null,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
                         }
                     }
-                    Route.Xeno -> XenoScreen(pop)
-                    Route.LocalBirds -> LocalBirdsScreen(pop)
-                    Route.Setup -> SetupScreen(pop)
-                    Route.Permissions -> PermissionScreen(pop)
-                    Route.About -> AboutScreen(pop)
-                }
+                    composable(Route.Xeno.name) { XenoScreen(pop) }
+                    composable(Route.LocalBirds.name) { LocalBirdsScreen(pop) }
+                    composable(Route.Setup.name) { SetupScreen(pop) }
+                    composable(Route.Permissions.name) { PermissionScreen(pop) }
+                    composable(Route.About.name) { AboutScreen(pop) }
+                } }
             }
-            CoFloatingNavigationBar(
-                items = Tab.entries.map { t -> CoNavItem(t.label) { selected, tint -> GlyphIcon(t.glyph, tint, selected) } },
-                selectedIndex = pager.targetPage,
-                dispatchWhenAlreadySelected = true,
-                onSelect = { index ->
-                    scope.launch {
-                        if (pager.settledPage == index && !pager.isScrollInProgress) {
-                            lists[index].animateScrollToItem(0)
-                        } else {
-                            pager.animateScrollToPage(index)
-                        }
-                    }
-                },
-                endAccessory = if (route == null && pager.targetPage == Tab.Alarms.ordinal && !Store.alarmsReadOnly) {
-                    CoAccessory("新建闹钟", onClick = { editing = "" }, primary = true) {
-                        GlyphIcon(Glyph.Plus, it, size = CoTokens.Fab.iconSize)
-                    }
-                } else null,
-                visible = route == null,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
             CoSnackBarHost(Store.snackbar, Modifier.align(Alignment.BottomCenter))
             editing?.takeUnless { Store.alarmsReadOnly }?.let { id ->
                 AlarmEditorSheet(

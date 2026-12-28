@@ -1,6 +1,7 @@
 package com.birdalarm.bird_alarm.ui
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,7 +49,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,6 +75,9 @@ import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetCancel
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
+import click.erikaalk.coloroskit.components.coFocusIndication
+import click.erikaalk.coloroskit.material.CoCircleShape
+import click.erikaalk.coloroskit.motion.coTouchMotion
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.birdalarm.bird_alarm.AlarmPermission
 import com.birdalarm.bird_alarm.BirdAlarm
@@ -218,6 +222,11 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
     var noEarlyHour by rememberSaveable { mutableIntStateOf((existing?.noEarlyTime ?: BirdAlarm.DEFAULT_NO_EARLY).hour) }
     var noEarlyMinute by rememberSaveable { mutableIntStateOf((existing?.noEarlyTime ?: BirdAlarm.DEFAULT_NO_EARLY).minute) }
     var rule by rememberSaveable { mutableStateOf(existing?.rule ?: RepeatRule.Weekdays) }
+    val context = LocalContext.current
+    // 没有 Cadence 时不提供「课表」。已经使用课表规则的闹钟仍要显示当前规则
+    val rules = remember {
+        RepeatRule.entries.filter { it != RepeatRule.ClassSchedule || existing?.rule == it || Permissions.hasScheduleProvider(context) }
+    }
     var days by rememberSaveable { mutableStateOf(existing?.repeatDays?.sorted().orEmpty().ifEmpty { (1..7).toList() }) }
     var lead by rememberSaveable { mutableIntStateOf(existing?.lightLeadMinutes ?: BirdAlarm.DEFAULT_LIGHT_LEAD) }
     var label by rememberSaveable { mutableStateOf(existing?.label ?: BirdAlarm.DEFAULT_LABEL) }
@@ -274,7 +283,7 @@ fun AlarmEditorSheet(existing: BirdAlarm?, onDismiss: () -> Unit, onSaved: suspe
             }
             Spacer(Modifier.height(L.groupTop))
             CoCard {
-                CoSegmentedButton(RepeatRule.entries.map { it.label }, rule.ordinal, { rule = RepeatRule.entries[it] }, Modifier.fillMaxWidth())
+                CoSegmentedButton(rules.map { it.label }, rules.indexOf(rule), { rule = rules[it] }, Modifier.fillMaxWidth())
                 if (rule == RepeatRule.Weekdays) {
                     Spacer(Modifier.height(L.paddingV))
                     WeekdayPicker(days.toSet()) { days = it.sorted() }
@@ -356,13 +365,16 @@ private fun WeekdayPicker(selected: Set<Int>, onChange: (Set<Int>) -> Unit) {
     var lastTapAt by remember { mutableLongStateOf(0L) }
     var lastDay by remember { mutableIntStateOf(0) }
     var beforeLastTap by remember { mutableStateOf(emptySet<Int>()) }
-    val primary = coThemeColor.primary.current
+    val spring = CoTokens.Chip.colorSpring.spec<Color>()
     Row(Modifier.fillMaxWidth()) {
         for (day in 1..7) {
             val on = day in selected
+            val fill by animateColorAsState(if (on) coThemeColor.primary.current else CoTokens.Chip.bg.current, spring, label = "星期底色")
+            val ink by animateColorAsState(if (on) coThemeColor.onPrimary.current else CoTokens.Chip.text.current, spring, label = "星期字色")
             Box(
                 Modifier.weight(1f).height(48.dp)
-                    .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox) {
+                    .coTouchMotion()
+                    .clickable(remember { MutableInteractionSource() }, indication = coFocusIndication(CoCircleShape), role = Role.Checkbox) {
                         val now = android.os.SystemClock.uptimeMillis()
                         if (day == lastDay && now - lastTapAt < DOUBLE_TAP_MS) {
                             lastDay = 0
@@ -381,16 +393,10 @@ private fun WeekdayPicker(selected: Set<Int>, onChange: (Set<Int>) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(if (on) primary else CoTokens.Chip.bg.current),
+                    Modifier.size(36.dp).clip(CoCircleShape).background(fill),
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText(
-                        weekdayShort(day),
-                        style = CoTokens.Type.buttonM.toTextStyle().copy(
-                            color = if (on) CoTokens.Color.onPrimary.current else CoTokens.Chip.text.current,
-                            fontWeight = FontWeight(CoTokens.Type.buttonM.weight),
-                        ),
-                    )
+                    CoText(weekdayShort(day), style = CoTokens.Type.buttonM, color = ink)
                 }
             }
         }

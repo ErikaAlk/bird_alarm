@@ -44,14 +44,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import click.erikaalk.coloroskit.CoText
 import click.erikaalk.coloroskit.CoThemeColor
 import click.erikaalk.coloroskit.components.CoBackIcon
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoCardPosition
 import click.erikaalk.coloroskit.components.CoTopBar
+import click.erikaalk.coloroskit.components.coFocusIndication
 import click.erikaalk.coloroskit.components.coScrolledPx
 import click.erikaalk.coloroskit.material.CoCircleShape
 import click.erikaalk.coloroskit.material.CoPressMask
+import click.erikaalk.coloroskit.motion.coTouchMotion
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.CoTypeStyle
 import click.erikaalk.coloroskit.tokens.Themed
@@ -109,7 +112,7 @@ fun BirdPage(
         )
         CoTopBar(
             title = title,
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier.align(Alignment.TopCenter).guideShared("顶栏"),
             navigation = onBack?.let { CoBarAction("返回", onClick = it, icon = { tint -> CoBackIcon(tint) }) },
             actions = actions,
             scrolledPx = { state.coScrolledPx() },
@@ -165,7 +168,7 @@ fun metaText(parts: List<String>): AnnotatedString {
 /** 列表行里的标题。 */
 @Composable
 fun RowTitle(text: String, modifier: Modifier = Modifier) {
-    BasicText(text, modifier, maxLines = 2, overflow = TextOverflow.Ellipsis, style = L.title.toTextStyle().copy(color = CoTokens.Color.label1.current))
+    CoText(text, modifier, style = L.title, maxLines = 2)
 }
 
 /** 列表行里的摘要、元信息。颜色默认 Secondary。 */
@@ -196,13 +199,14 @@ fun CardGroup(content: CardGroupScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) { rows.forEachIndexed { i, row -> row(positionOf(i, rows.size)) } }
 }
 
-/** 行尾的图标按钮。库外自绘控件，触控区不小于 48dp（DESIGN §16）；按压叠圆形蒙层。 */
+/** 行尾的图标按钮。触控区不小于 48dp（DESIGN §16），按压叠圆形蒙层并跟手。 */
 @Composable
 fun IconButton(glyph: Glyph, contentDescription: String, onClick: () -> Unit, tint: Color = CoTokens.Color.label1.current) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier.size(48.dp)
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .coTouchMotion()
+            .clickable(interaction, indication = coFocusIndication(CoCircleShape), role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {

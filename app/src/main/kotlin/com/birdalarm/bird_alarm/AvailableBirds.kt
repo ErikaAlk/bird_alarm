@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
+import java.util.concurrent.TimeUnit
 
 internal fun recordingUrl(record: JSONObject): String? {
     val id = record.optStringOrNull("id")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
@@ -52,16 +53,37 @@ internal data class BatchRemaining(val birds: List<String>, val limit: Int?) {
     }
 }
 
+/** 一种鸟的检查结果。[sound] 为 null 表示没有可用录音，[time] 是检查时的系统时间。 */
+internal data class CheckedBird(val sound: BirdSound?, val time: Long) {
+    /** 以后可能有人上传新录音，没有可用录音的结果只保留 30 天。 */
+    fun expired(now: Long) = sound == null && now - time >= TimeUnit.DAYS.toMillis(30)
+
+    companion object {
+        fun toJson(checked: Map<String, CheckedBird>): String = JSONObject().apply {
+            for ((sci, bird) in checked) put(sci, JSONObject().put("time", bird.time).apply { bird.sound?.let { put("sound", it.toJson()) } })
+        }.toString()
+
+        fun fromJson(text: String): Map<String, CheckedBird> {
+            val json = JSONObject(text)
+            return json.keys().asSequence().associateWith { sci ->
+                json.getJSONObject(sci).let { CheckedBird(it.optJSONObject("sound")?.let(BirdSound::fromJson), it.getLong("time")) }
+            }
+        }
+    }
+}
+
 private enum class BatchHalt { User, System }
 
 /** 连续失败这么多条时停止批量下载，多半是断网或存储空间已满。 */
 private const val MAX_FAILURES = 3
 
-/** 同一物种只查一次。查询、目录、每日一鸟和实际下载都使用同一条已确认的录音。 */
+/**
+ * 同一物种只查一次，结果保存在本机。只在下载和选取每日一鸟时查询，每日一鸟和实际下载使用同一条录音。
+ */
 internal object AvailableBirds {
     private val lock = Mutex()
-    private data class Checked(val sound: BirdSound?, val time: Long)
-    private val checked = mutableStateMapOf<String, Checked>()
+    private lateinit var checkedFile: AtomicFile
+    private val checked = mutableStateMapOf<String, CheckedBird>()
     private var nextQuery = 0L
     private var generation = 0
     var queued by mutableStateOf<Set<String>>(emptySet())
@@ -79,9 +101,28 @@ internal object AvailableBirds {
     private var halt by mutableStateOf<BatchHalt?>(null)
     val stoppedByUser get() = halt == BatchHalt.User
 
-    fun clear() {
+    /** 读取已保存的检查结果，先于鸟种名录完成。 */
+    suspend fun load(context: Context) {
+        checkedFile = AtomicFile(File(context.noBackupFilesDir, "bird_recordings.json"))
+        checked.putAll(withContext(Dispatchers.IO) {
+            if (checkedFile.baseFile.exists()) CheckedBird.fromJson(checkedFile.readFully().decodeToString()) else emptyMap()
+        })
+    }
+
+    private suspend fun saveChecked() {
+        val snapshot = checked.toMap()
+        withContext(Dispatchers.IO) { checkedFile.replace(CheckedBird.toJson(snapshot)) }
+    }
+
+    private fun AtomicFile.replace(text: String) {
+        val stream = startWrite()
+        stream.write(text.encodeToByteArray())
+        finishWrite(stream)
+    }
+
+    /** 更换密钥时中止进行中的查询。检查结果与密钥无关，继续保留。 */
+    fun keyChanged() {
         generation++
-        checked.clear()
         if (!running) batchStatus = ""
     }
 
@@ -89,18 +130,24 @@ internal object AvailableBirds {
         if (checked[sound.sciName]?.sound?.id == sound.id) checked.remove(sound.sciName)
     }
 
-    private fun recent(bird: BirdName) = checked[bird.sci]?.takeIf { SystemClock.elapsedRealtime() - it.time < 30 * 60_000 }
+    private fun known(bird: BirdName) = checked[bird.sci]?.takeIf { !it.expired(System.currentTimeMillis()) }
 
-    fun verified(bird: BirdName) = recent(bird)?.sound
+    fun verified(bird: BirdName) = known(bird)?.sound
 
-    suspend fun lookup(bird: BirdName): BirdSound? = lock.withLock {
+    fun unavailable(bird: BirdName) = known(bird).let { it != null && it.sound == null }
+
+    /** 优先使用已保存的结果。[forDownload] 时先确认录音文件仍然有效，失效则重新查询。 */
+    suspend fun lookup(bird: BirdName, forDownload: Boolean = false): BirdSound? = lock.withLock {
         val version = generation
-        val now = SystemClock.elapsedRealtime()
-        recent(bird)?.let { return it.sound }
+        known(bird)?.let { saved ->
+            val url = saved.sound?.url
+            if (url == null || !forDownload || withContext(Dispatchers.IO) { Http.hasAudio(url) }) return saved.sound
+            checked.remove(bird.sci)
+        }
         val parts = bird.sci.trim().split(' ')
         if (parts.size < 2) return null
         val url = Store.xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 100) ?: return null
-        delay((nextQuery - now).coerceAtLeast(0))
+        delay((nextQuery - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         if (version != generation) return null
         nextQuery = SystemClock.elapsedRealtime() + 1100
         val sound = withContext(Dispatchers.IO) {
@@ -111,7 +158,8 @@ internal object AvailableBirds {
             }
         }?.copy(cnName = bird.display, enName = bird.en, sciName = bird.sci)
         if (version != generation) return null
-        checked[bird.sci] = Checked(sound, SystemClock.elapsedRealtime())
+        checked[bird.sci] = CheckedBird(sound, System.currentTimeMillis())
+        saveChecked()
         sound
     }
 
@@ -158,10 +206,7 @@ internal object AvailableBirds {
         withContext(Dispatchers.IO) {
             val target = remainingFile(context)
             if (value == null) target.delete()
-            else target.startWrite().let {
-                it.write(value.toJson().encodeToByteArray())
-                target.finishWrite(it)
-            }
+            else target.replace(value.toJson())
         }
     }
 
@@ -179,8 +224,9 @@ internal object AvailableBirds {
     fun download(context: Context, birds: List<BirdName>, limit: Int? = null) {
         if (running || Store.libraryReadOnly) return
         val app = context.applicationContext
-        val pending = birds.filter { Store.soundFor(it)?.nativeRef == null && !Store.isDownloading("species-${it.sci}") }
-            .map { it to recent(it) }
+        val pending = birds.filter {
+            Store.soundFor(it)?.nativeRef == null && !unavailable(it) && !Store.isDownloading("species-${it.sci}")
+        }
         if (pending.isEmpty()) {
             Store.scope.launch { saveRemaining(app, null) }
             Store.toast("没有需要下载的鸟鸣")
@@ -190,7 +236,7 @@ internal object AvailableBirds {
         val total = limit?.coerceAtMost(pending.size) ?: pending.size
         halt = null
         running = true
-        if (limit == null) queued = pending.mapTo(linkedSetOf()) { it.first.sci }
+        if (limit == null) queued = pending.mapTo(linkedSetOf()) { it.sci }
         mutableProgress.value = BatchProgress(0, total, "正在准备")
         BirdDownloadService.start(app)
         Store.scope.launch {
@@ -199,12 +245,11 @@ internal object AvailableBirds {
             var streak = 0
             var error: String? = null
             suspend fun keepFrom(index: Int) = saveRemaining(app,
-                BatchRemaining(pending.drop(index).map { it.first.sci }, limit?.minus(saved)).takeIf { index < pending.size && saved < total })
+                BatchRemaining(pending.drop(index).map { it.sci }, limit?.minus(saved)).takeIf { index < pending.size && saved < total })
             try {
                 keepFrom(0)
-                for ((index, entry) in pending.withIndex()) {
+                for ((index, bird) in pending.withIndex()) {
                     if (halt != null || version != generation || saved == total) break
-                    val (bird, known) = entry
                     val done = if (limit == null) index else saved
                     fun step(text: String) {
                         if (halt != null) return
@@ -212,12 +257,10 @@ internal object AvailableBirds {
                         batchStatus = text
                     }
                     if (limit != null) queued = setOf(bird.sci)
-                    var sound = known?.sound
-                    if (known == null) {
-                        step("正在检查录音 ${done + 1}/$total")
-                        queryData({ error = it }, xeno = true) { sound = lookup(bird) }
-                        if (error != null || halt != null || version != generation) break
-                    }
+                    var sound: BirdSound? = null
+                    step("正在检查录音 ${done + 1}/$total")
+                    queryData({ error = it }, xeno = true) { sound = lookup(bird, forDownload = true) }
+                    if (error != null || halt != null || version != generation) break
                     val recording = sound
                     if (recording != null && Store.soundFor(bird)?.nativeRef == null) {
                         step("正在下载 ${done + 1}/$total · ${bird.display}")

@@ -3,7 +3,15 @@ package com.birdalarm.bird_alarm.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -23,6 +31,8 @@ import com.birdalarm.bird_alarm.Store
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 
+/** 引导各步共用的顶栏标题，每步的标题写在插画下面。 */
+internal const val GUIDE_TITLE = "使用引导"
 private const val ACCOUNT = "https://xeno-canto.org/account"
 
 @Composable
@@ -44,8 +54,13 @@ internal fun LazyListScope.stepButton(title: String, enabled: Boolean = true, se
 @Composable
 internal fun SetupScreen(exit: (() -> Unit)? = null) {
     var replay by rememberSaveable { mutableStateOf(SetupStep.Permissions) }
-    val step = if (exit == null) Store.setupStep else replay
+    val current = if (exit == null) Store.setupStep else replay
+    // 引导完成后保留最后一步的画面，直到离开
+    val shown = remember { arrayOf(current) }
+    if (current != SetupStep.Done) shown[0] = current
+    val step = shown[0]
     fun go(next: SetupStep) {
+        if (current == SetupStep.Done) return
         if (exit == null) Store.advanceSetup(next)
         else if (next == SetupStep.Done) exit()
         else replay = next
@@ -61,12 +76,17 @@ internal fun SetupScreen(exit: (() -> Unit)? = null) {
         if (previous != null) go(previous)
     }
     var choosingCity by rememberSaveable { mutableStateOf(false) }
-    BackHandler(previous != null, onBack = back)
-    MorningJourney(step) {
-        when (step) {
+    BackHandler(previous != null && current != SetupStep.Done, onBack = back)
+    val progress = rememberGuideProgress(step)
+    val weights = rememberGuideWeights(step)
+    // 插画卡、进度和顶栏留在原位，其余内容先淡出再淡入
+    SharedTransitionLayout(Modifier.fillMaxSize().background(CoTokens.Color.bgGrouped.current)) {
+        AnimatedContent(step, transitionSpec = {
+            fadeIn(tween(CoTokens.Motion.Duration.fast, CoTokens.Motion.Duration.moment)) togetherWith fadeOut(tween(CoTokens.Motion.Duration.moment))
+        }, label = "引导步骤") { shownStep -> CompositionLocalProvider(LocalGuide provides GuideMotion(this@SharedTransitionLayout, this, progress, weights)) { when (shownStep) {
             SetupStep.Permissions -> SetupPermissions(exit) { go(SetupStep.Key) }
             SetupStep.Key -> KeyStep(back) { go(SetupStep.Choice) }
-            SetupStep.Choice -> BirdPage("当地鸟鸣", onBack = back, largeTitle = false) {
+            SetupStep.Choice -> BirdPage(GUIDE_TITLE, onBack = back, largeTitle = false) {
                 item { SetupHeader(3, "想听附近的鸟鸣吗？") }
                 item {
                     CoListItem("按月份选鸟", CoCardPosition.Full, summary = "从周围 100 公里内当月有记录的鸟种中随机播放。")
@@ -79,7 +99,7 @@ internal fun SetupScreen(exit: (() -> Unit)? = null) {
                 groupGap("skip")
                 stepButton("暂不下载", secondary = true) { go(SetupStep.Done) }
             }
-            SetupStep.Location -> BirdPage("查找当地鸟类", onBack = back, largeTitle = false) {
+            SetupStep.Location -> BirdPage(GUIDE_TITLE, onBack = back, largeTitle = false) {
                 item { SetupHeader(3, "查找附近的鸟") }
                 item {
                     LocalLocation(enable = true, chooseCity = {
@@ -96,7 +116,7 @@ internal fun SetupScreen(exit: (() -> Unit)? = null) {
             }
             SetupStep.Catalog -> LocalBirdsScreen(back, finish = { go(SetupStep.Done) })
             SetupStep.Done -> Unit
-        }
+        } } }
     }
 }
 
@@ -106,7 +126,7 @@ private fun KeyStep(back: () -> Unit, next: () -> Unit) {
     var value by remember { mutableStateOf(Store.settings.xenoApiKey) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    BirdPage("连接 xeno-canto", Modifier.imePadding(), onBack = back, largeTitle = false) {
+    BirdPage(GUIDE_TITLE, Modifier.imePadding(), onBack = back, largeTitle = false) {
         item { SetupHeader(2, "解锁更多鸟鸣") }
         item { AccountLink() }
         item { Footer("登录并验证邮箱后，从账户页复制密钥。密钥用于向 xeno-canto 查询录音。") }

@@ -9,13 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.LaunchedEffect
@@ -35,10 +35,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import click.erikaalk.coloroskit.CoText
 import click.erikaalk.coloroskit.coThemeColor
+import click.erikaalk.coloroskit.components.CoAppInfoHeader
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
 import click.erikaalk.coloroskit.components.CoCard
@@ -173,7 +174,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
                         }
                     }.value
                     CoListItem("测试闹钟", p, summary = summary, trailing = CoTrailing.Custom {
-                        BasicText(if (at == 0L) "运行" else "取消测试", style = L.summary.toTextStyle().copy(color = coThemeColor.primaryText.current))
+                        CoText(if (at == 0L) "运行" else "取消测试", style = L.summary, color = coThemeColor.primaryText.current)
                     }, onClick = { Store.testAlarm(at) })
                 }
             }
@@ -322,15 +323,9 @@ fun AboutScreen(onBack: () -> Unit) {
     credit?.let { RecordingDetails(it) { credit = null } }
     val context = LocalContext.current
     fun open(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    val c = CoTokens.Color
     BirdPage("关于", onBack = onBack) {
         item(key = "header") {
-            Column(Modifier.fillMaxWidth().padding(vertical = L.groupTop), horizontalAlignment = Alignment.CenterHorizontally) {
-                CartoonBird(LocalCoDark.current, Modifier.size(96.dp))
-                Spacer(Modifier.height(8.dp))
-                BasicText("鸟瘾闹钟", style = CoTokens.Type.headlineM.toTextStyle().copy(color = c.label1.current))
-                RowText(metaText(listOf("v" + BuildConfig.VERSION_NAME)))
-            }
+            CoAppInfoHeader("鸟瘾闹钟", "v" + BuildConfig.VERSION_NAME) { CartoonBird(LocalCoDark.current, Modifier.fillMaxSize()) }
         }
         item(key = "aboutText") {
             CoCard {
@@ -376,5 +371,5 @@ fun AboutScreen(onBack: () -> Unit) {
 
 @Composable
 private fun BodyText(text: String) {
-    BasicText(text, style = CoTokens.Type.bodyM.toTextStyle().copy(color = CoTokens.Color.label1.current, textAlign = TextAlign.Start))
+    CoText(text, style = CoTokens.Type.bodyM)
 }

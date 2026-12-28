@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.util.Patterns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -144,8 +145,7 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
             }
         }
     }
-    val search = rememberVerifiedBirds(matches.orEmpty(), debounce = true)
-    val results = search.birds
+    val results = matches.orEmpty()
     var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingAudio by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -188,18 +188,15 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
                 item(key = "matchedRecordings") { CoCategoryTitle("音库中的录音") }
                 recordingRows(recordings, searching = true)
             }
-            if (search.error != null) {
-                groupGap("searchErrorGap")
-                item(key = "searchError") { CoListItem("重新查询录音", CoCardPosition.Full, summary = search.error, onClick = search.retry) }
-            }
-            if (matches == null || names.isEmpty() || search.scanning && results.isEmpty()) {
+            if (matches == null || names.isEmpty()) {
                 item(key = "searchLoading") { CoLoading() }
-            } else if (Store.settings.xenoApiKey.isBlank() && matches.orEmpty().isNotEmpty()) {
-                groupGap("searchKeyGap")
-                item(key = "searchKey") { CoListItem("填写 API Key 查看可下载的鸟鸣", CoCardPosition.Full, onClick = promptForKey) }
-            } else if (results.isEmpty() && recordings.isEmpty() && search.error == null) {
+            } else if (results.isEmpty() && recordings.isEmpty()) {
                 item(key = "noResult") { CoEmptyState("无搜索结果") }
             } else if (results.isNotEmpty()) {
+                if (Store.settings.xenoApiKey.isBlank()) {
+                    groupGap("searchKeyGap")
+                    item(key = "searchKey") { CoListItem("填写 API Key 后可下载鸟鸣", CoCardPosition.Full, onClick = promptForKey) }
+                }
                 item(key = "resultsGap") {
                     if (recordings.isEmpty()) Spacer(Modifier.height(L.groupTop)) else CoCategoryTitle("鸟种名录")
                 }
@@ -263,8 +260,9 @@ internal fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: 
     val sound = Store.soundFor(bird)?.takeIf { it.nativeRef != null }
     val key = "species-${bird.sci}"
     val downloading = isDownloading(key) || bird.sci in AvailableBirds.queued
+    val unavailable = sound == null && AvailableBirds.unavailable(bird)
     CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird, promptForKey) },
-        enabled = !downloading && (sound != null || !Store.libraryReadOnly)) {
+        enabled = !downloading && !unavailable && (sound != null || !Store.libraryReadOnly)) {
         Column(Modifier.weight(1f)) {
             RowTitle(bird.display)
             val names = alternateNames(bird.display, bird.en, bird.sci)
@@ -273,6 +271,7 @@ internal fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: 
         when {
             downloading -> DownloadState(key)
             sound != null -> PlayState(Store.previewing == sound.id)
+            unavailable -> RowText(metaText(listOf("暂无录音")))
             !Store.libraryReadOnly -> Box(Modifier.size(48.dp).semantics { stateDescription = "点按下载鸟鸣" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Download, CoTokens.Color.label1.current) }
         }
     }
@@ -451,7 +450,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
     val white = Color.White
     CoCard(contentPadding = PaddingValues(0.dp)) {
         Box(Modifier.fillMaxWidth().height(190.dp)) {
-            when (val p = photo) {
+            Crossfade(photo, animationSpec = CoTokens.Motion.Effects.medium.spec(), label = "照片") { p -> when (p) {
                 is PhotoState.Shown -> Image(p.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 PhotoState.Loading -> Box(Modifier.fillMaxSize().background(CoTokens.Color.fill4.current), contentAlignment = Alignment.Center) { CoLoading() }
                 is PhotoState.Missing -> Box(
@@ -467,7 +466,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
                         )
                     }
                 }
-            }
+            } }
             // 下半部压暗，压在上面的鸟名才读得清（照片亮暗不可控）
             Box(Modifier.fillMaxWidth().height(96.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = L.paddingH, vertical = 12.dp)) {

@@ -364,6 +364,7 @@ object Store {
 
     private val catalog by lazy {
         scope.launch {
+            AvailableBirds.load(app)
             val (list, index) = withContext(Dispatchers.Default) {
                 val loaded = loadNames()
                 loaded to loaded.associateBy { it.sci }
@@ -946,7 +947,7 @@ object Store {
             if (!writeRecords(KEY_API) { value }) return@withLock false
             cancelSearch()
             speciesQueries.cancelAll()
-            AvailableBirds.clear()
+            AvailableBirds.keyChanged()
             settings = settings.copy(xenoApiKey = value)
             true
         }
@@ -1317,7 +1318,7 @@ object Store {
         if (isDownloading(aliasId)) return
         val request = scope.launch(start = CoroutineStart.LAZY) {
             val recording = try {
-                AvailableBirds.lookup(bird) ?: throw IllegalStateException("没有找到该鸟种可下载的录音")
+                AvailableBirds.lookup(bird, forDownload = true) ?: throw IllegalStateException("没有找到该鸟种可下载的录音")
             } catch (e: Exception) {
                 ensureActive()
                 toast("下载失败：${e.xenoQueryMessage()}")

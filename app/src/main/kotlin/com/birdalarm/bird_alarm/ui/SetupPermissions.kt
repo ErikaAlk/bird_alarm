@@ -23,7 +23,7 @@ import com.birdalarm.bird_alarm.Store
 internal fun SetupPermissions(exit: (() -> Unit)?, onNext: () -> Unit) {
     val activity = LocalActivity.current ?: return
     val permissions = rememberPermissionChecks(activity)
-    BirdPage("闹钟权限", onBack = exit, largeTitle = false) {
+    BirdPage(GUIDE_TITLE, onBack = exit, largeTitle = false) {
         item(key = "status") { SetupHeader(1, "让鸟鸣准时响起") }
         item(key = "list") { PermissionList(activity, permissions, compact = true) }
         val next = permissions.status.entries.firstOrNull { !it.value && !(it.key == AlarmPermission.Schedule && permissions.noProvider) }?.key
