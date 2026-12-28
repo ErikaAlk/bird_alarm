@@ -10,6 +10,16 @@ import java.net.URL
 /** 非 200 的应答。 */
 class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
+internal suspend fun queryData(status: (String) -> Unit, xeno: Boolean = false, request: suspend () -> Unit) {
+    try {
+        request()
+    } catch (e: IOException) {
+        status("查询失败，${if (xeno) e.xenoQueryMessage() else e.userMessage()}，请重试")
+    } catch (e: org.json.JSONException) {
+        status("无法读取查询结果，请稍后重试")
+    }
+}
+
 internal fun Throwable.xenoQueryMessage(): String = when {
     this is HttpStatusException && (code == 401 || code == 403) -> "xeno-canto 拒绝了请求，请在“设置”里检查 API Key"
     this is org.json.JSONException -> "无法读取 xeno-canto 返回的录音列表，请稍后重试"
@@ -61,6 +71,24 @@ object Http {
         try {
             conn.outputStream.use { it.write(body.toByteArray()) }
             return conn.responseCode
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // 只读取开头，避免把几十兆的录音提前下载到本机。网络错误不能记作没有录音。
+    fun hasAudio(url: String): Boolean {
+        val conn = open(url, 25_000)
+        conn.setRequestProperty("Range", "bytes=0-127")
+        try {
+            when (conn.responseCode) {
+                200, 206 -> Unit
+                403, 404, 410, 416 -> return false
+                else -> throw HttpStatusException(conn.responseCode)
+            }
+            val type = conn.contentType.orEmpty().substringBefore(';').trim().lowercase()
+            if (!type.startsWith("audio/") && type != "application/ogg") return false
+            return conn.inputStream.use { it.read() >= 0 }
         } finally {
             conn.disconnect()
         }

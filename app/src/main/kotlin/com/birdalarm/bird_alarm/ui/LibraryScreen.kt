@@ -26,8 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,7 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import click.erikaalk.coloroskit.components.CoBarAction
@@ -76,6 +75,8 @@ import click.erikaalk.coloroskit.components.CoEmptyState
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoLoading
 import click.erikaalk.coloroskit.components.CoTextField
+import click.erikaalk.coloroskit.components.CoSearchBar
+import click.erikaalk.coloroskit.components.CoSearchBarState
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
@@ -89,6 +90,9 @@ import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.alternateNames
 import com.birdalarm.bird_alarm.filterNames
 import com.birdalarm.bird_alarm.pickDailyBird
+import com.birdalarm.bird_alarm.AvailableBirds
+import com.birdalarm.bird_alarm.offlineBirds
+import com.birdalarm.bird_alarm.queryData
 import com.birdalarm.bird_alarm.recordingOrdinals
 import com.birdalarm.bird_alarm.searchRecordings
 import kotlinx.coroutines.Dispatchers
@@ -99,13 +103,32 @@ import java.time.LocalDate
 private val L = CoTokens.List
 
 @Composable
-fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit) {
+private fun BirdSearch(query: String, hint: String, onSearch: () -> Unit = {}, change: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    val state = remember { CoSearchBarState() }
+    BackHandler(state.editing) { state.cancel() }
+    CoSearchBar(query, change, hint = hint, state = state, onSearch = {
+        focus.clearFocus()
+        onSearch()
+    })
+}
+
+@Composable
+fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, onOpenXeno: () -> Unit) {
     val promptForKey = rememberApiKeyPrompt()
     var query by rememberSaveable { mutableStateOf("") }
     val names = Store.names
     val term = query.trim()
     val today = rememberMinuteClock().value.toLocalDate()
-    val daily = remember(today, Store.names) { pickDailyBird(Store.names, today) }
+    val offline = remember(names, Store.library, today) { pickDailyBird(offlineBirds(names, Store.library), today) }
+    val online by key(today, names, Store.settings.xenoApiKey) {
+        produceState<BirdName?>(null) {
+            if (names.isNotEmpty() && !Store.libraryReadOnly) {
+                queryData({ value = null }) { value = AvailableBirds.daily(names, today) }
+            }
+        }
+    }
+    val daily = online?.takeIf { Store.soundFor(it)?.nativeRef != null || AvailableBirds.verified(it) != null } ?: offline
     // 下载 / 导入的排在内置前面，下完一定能在音库里看到
     val library = remember(Store.library) { Store.library.sortedBy { it.builtIn } }
     val ordinals = remember(library) { recordingOrdinals(library) }
@@ -120,7 +143,8 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
             }
         }
     }
-    val results = matches.orEmpty()
+    val search = rememberVerifiedBirds(matches.orEmpty(), debounce = true)
+    val results = search.birds
     var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingAudio by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -150,11 +174,9 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
     ) {
         // 搜索框放在最上面，输入后才显示名录。
         item(key = "search") {
-            CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
-                CoTextField(query, {
-                    if (it.trim() != term) Store.stopSearchPreview()
-                    query = it
-                }, label = "搜索鸟种或录音", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+            BirdSearch(query, "搜索鸟种或录音") {
+                if (it.trim() != term) Store.stopSearchPreview()
+                query = it
             }
         }
         if (Store.libraryReadOnly) {
@@ -165,9 +187,14 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
                 item(key = "matchedRecordings") { CoCategoryTitle("音库中的录音") }
                 recordingRows(recordings, searching = true)
             }
-            if (matches == null || names.isEmpty()) {
+            if (search.error != null) {
+                item { CoListItem("重新查询录音", CoCardPosition.Full, summary = search.error, onClick = search.retry) }
+            }
+            if (matches == null || names.isEmpty() || search.scanning && results.isEmpty()) {
                 item(key = "searchLoading") { CoLoading() }
-            } else if (results.isEmpty() && recordings.isEmpty()) {
+            } else if (Store.settings.xenoApiKey.isBlank() && matches.orEmpty().isNotEmpty()) {
+                item { CoListItem("填写 API Key 查看可下载的鸟鸣", CoCardPosition.Full, onClick = promptForKey) }
+            } else if (results.isEmpty() && recordings.isEmpty() && search.error == null) {
                 item(key = "noResult") { CoEmptyState("无搜索结果") }
             } else if (results.isNotEmpty()) {
                 item(key = "resultsGap") {
@@ -176,7 +203,13 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onOpenXeno: () -> Unit)
                 itemsIndexed(results, key = { _, b -> "sp:" + b.sci }) { i, bird -> SpeciesRow(bird, positionOf(i, results.size), promptForKey) }
             }
         }
-        if (term.isEmpty()) seasonalRows(today.monthValue, promptForKey)
+        if (term.isEmpty()) {
+            groupGap("nearbyGap")
+            item(key = "localBirds") {
+                CoListItem("下载当地鸟鸣", CoCardPosition.Full, summary = AvailableBirds.batchStatus.ifBlank { Store.city }.ifBlank { null },
+                    trailing = CoTrailing.Arrow, onClick = onLocal)
+            }
+        }
         if (daily != null) {
             item(key = "dailyTitle") { CoCategoryTitle("每日一鸟") }
             item(key = "daily:" + daily.sci) { DailyBirdCard(daily, promptForKey) }
@@ -216,9 +249,9 @@ private fun PlayState(playing: Boolean) {
 /** 名录搜索结果：音库里已经有就点按试听，没有就点按下载一条回来。 */
 @Composable
 internal fun SpeciesRow(bird: BirdName, position: CoCardPosition, promptForKey: () -> Unit) {
-    val sound = Store.soundFor(bird)
+    val sound = Store.soundFor(bird)?.takeIf { it.nativeRef != null }
     val key = "species-${bird.sci}"
-    val downloading = isDownloading(key)
+    val downloading = isDownloading(key) || bird.sci in AvailableBirds.queued
     CoCardRow(position, onClick = { if (sound != null) Store.togglePreview(sound, fromSearch = true) else Store.downloadSpecies(bird, promptForKey) },
         enabled = !downloading && (sound != null || !Store.libraryReadOnly)) {
         Column(Modifier.weight(1f)) {
@@ -401,7 +434,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
             }
         }
     }
-    val sound = Store.soundFor(bird)
+    val sound = Store.soundFor(bird)?.takeIf { it.nativeRef != null }
     val speciesKey = "species-${bird.sci}"
     val white = Color.White
     CoCard(contentPadding = PaddingValues(0.dp)) {
@@ -438,7 +471,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
             when {
                 sound != null && sound.playable ->
                     CoButton(if (Store.previewing == sound.id) "停止" else "试听", { Store.togglePreview(sound) }, size = CoButtonSize.Small)
-                isDownloading(speciesKey) -> DownloadState(speciesKey)
+                isDownloading(speciesKey) || bird.sci in AvailableBirds.queued -> DownloadState(speciesKey)
                 !Store.libraryReadOnly -> CoButton("下载", { Store.downloadSpecies(bird, promptForKey) }, size = CoButtonSize.Small)
             }
             Spacer(Modifier.width(L.paddingH))
@@ -453,7 +486,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
 }
 
 @Composable
-private fun rememberApiKeyPrompt(): () -> Unit {
+internal fun rememberApiKeyPrompt(): () -> Unit {
     // 响铃移除面板时同步清除打开状态，查询条件由页面独立保存。
     var visible by remember { mutableStateOf(false) }
     if (visible) ApiKeySheet(required = true) { visible = false }
@@ -469,15 +502,11 @@ fun XenoScreen(onBack: () -> Unit) {
     val library = remember(Store.library) { Store.library.associateBy { it.id } }
     BirdPage("xeno-canto", onBack = onBack) {
         item(key = "query") {
-            CoCard(contentPadding = PaddingValues(horizontal = L.paddingH)) {
-                CoTextField(
-                    query, {
-                        query = it
-                        Store.editQuery(it)
-                    }, label = "查询条件",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { Store.searchXeno(promptForKey) }),
-                )
+            BirdSearch(query, "查询条件", onSearch = {
+                if (!Store.searching && query.isNotBlank()) Store.searchXeno(promptForKey)
+            }) {
+                query = it
+                Store.editQuery(it)
             }
         }
         item(key = "hint") { Footer("例如 cnt:China q:A，或 gen:Turdus sp:merula") }

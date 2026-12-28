@@ -14,11 +14,11 @@ import android.provider.Settings
 
 /** 权限自检的各项。 */
 enum class AlarmPermission(val title: String, val purpose: String) {
-    Notifications("通知", "响铃、倒计时和下载进度都靠通知"),
-    FullScreenIntent("全屏通知", "锁屏时到点直接显示响铃页，而不是一条横幅"),
-    ExactAlarm("精确闹钟", "到点准时响，不被系统推迟"),
-    Battery("后台不受限", "省电策略不清理后台，整夜也能按时响"),
-    NearbyDevices("附近的设备", "HA 离线时用蓝牙设置光闹钟"),
+    Notifications("通知", "显示响铃操作、倒计时和下载进度"),
+    FullScreenIntent("全屏通知", "锁屏时自动显示响铃页面"),
+    ExactAlarm("精确闹钟", "按设定时间安排响铃"),
+    Battery("后台不受限", "减少省电策略对后台运行的限制"),
+    NearbyDevices("附近的设备", "Home Assistant 离线时用蓝牙设置光闹钟"),
     Schedule("读取课表", "从 Cadence 读取课程，区分有早八和无早八的工作日"),
 }
 
@@ -59,6 +59,10 @@ object Permissions {
         val packageUri = Uri.parse("package:${activity.packageName}")
         val intent = when (permission) {
             AlarmPermission.Notifications -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                    requestRuntime(activity, listOf(Manifest.permission.POST_NOTIFICATIONS))
+                ) return
                 val manager = activity.getSystemService(NotificationManager::class.java)
                 val blocked = if (manager.areNotificationsEnabled()) manager.blockedChannel() else null
                 val settings = if (blocked == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -72,21 +76,11 @@ object Permissions {
             AlarmPermission.Battery -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
             AlarmPermission.Schedule -> {
                 if (!hasScheduleProvider(activity)) return
-                val name = MainActivity.CADENCE_READ_PERMISSION
-                val requested = nativePrefs(activity).getStringSet("requested_permissions", emptySet()).orEmpty()
-                if (name !in requested || activity.shouldShowRequestPermissionRationale(name)) {
-                    requestSchedule(activity)
-                    return
-                }
+                if (requestRuntime(activity, listOf(MainActivity.CADENCE_READ_PERMISSION), 2002)) return
                 appDetails(packageUri)
             }
             AlarmPermission.NearbyDevices -> {
-                // 系统还肯弹窗就直接申请，拒绝过多次之后只能去应用详情里开
-                val missing = missingBluetooth(activity)
-                if (missing.any(activity::shouldShowRequestPermissionRationale)) {
-                    activity.requestPermissions(missing.toTypedArray(), 2001)
-                    return
-                }
+                if (requestRuntime(activity, missingBluetooth(activity))) return
                 appDetails(packageUri)
             }
             null -> appDetails(packageUri)
@@ -101,36 +95,15 @@ object Permissions {
         }
     }
 
-    /**
-     * 打开 App 时依次引导缺的权限（每次只跳一个页面）。Android 14+ 默认不给全屏通知权限，
-     * 不开的话锁屏响铃会降级成横幅。
-     */
-    fun requestMissing(activity: Activity) {
-        if (!canSchedule(activity)) {
-            open(activity, AlarmPermission.ExactAlarm)
-            return
-        }
+    // 首次申请和系统禁止再次弹窗时都会返回 false，用本机申请记录区分。
+    private fun requestRuntime(activity: Activity, missing: List<String>, requestCode: Int = 2001): Boolean {
         val prefs = nativePrefs(activity)
         val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
-        // 同一时间只能有一个申请在进行，几项权限合在一次里申请
-        val runtime = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (Store.settings.lightSync) addAll(missingBluetooth(activity))
-        }.filter { it !in requested || activity.shouldShowRequestPermissionRationale(it) }
-        if (runtime.isNotEmpty()) {
-            // 首次申请和系统禁止再次弹窗时都会返回 false，记录本机已申请过的权限。
-            prefs.edit().putStringSet("requested_permissions", requested + runtime).apply()
-            activity.requestPermissions(runtime.toTypedArray(), 2001)
-            return
-        }
-        val status = status(activity)
-        val next = listOf(AlarmPermission.FullScreenIntent, AlarmPermission.Battery)
-            .firstOrNull { status[it] == false } ?: return
-        open(activity, next)
+        val runtime = missing.filter { it !in requested || activity.shouldShowRequestPermissionRationale(it) }
+        if (runtime.isEmpty()) return false
+        prefs.edit().putStringSet("requested_permissions", requested + runtime).apply()
+        activity.requestPermissions(runtime.toTypedArray(), requestCode)
+        return true
     }
 
     /** 用蓝牙设置光闹钟还缺的权限。只支持 Android 12 及以上：更早的系统在后台扫描蓝牙要“始终允许”的定位权限。 */
@@ -145,11 +118,7 @@ object Permissions {
 
     fun requestSchedule(activity: Activity) {
         if (hasScheduleAccess(activity) || !hasScheduleProvider(activity)) return
-        val name = MainActivity.CADENCE_READ_PERMISSION
-        val prefs = nativePrefs(activity)
-        val requested = prefs.getStringSet("requested_permissions", emptySet()).orEmpty()
-        prefs.edit().putStringSet("requested_permissions", requested + name).apply()
-        activity.requestPermissions(arrayOf(name), 2002)
+        requestRuntime(activity, listOf(MainActivity.CADENCE_READ_PERMISSION), 2002)
     }
 
     fun hasScheduleAccess(context: Context): Boolean =
