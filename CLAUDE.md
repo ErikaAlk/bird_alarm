@@ -88,7 +88,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 设计
 
-- **页面切换用设计库 `CoNavHost`**（`App.kt`），三个 tab 连同悬浮底栏是起始页，二级页用 `composable` 注册。`rememberNavController()` 放在响铃判断外面，
+- **页面切换用设计库 `CoNavHost`**（`App.kt`），三个 tab 连同悬浮底栏是起始页，二级页用 `coPage` 注册（设计库 #64 起，用 `composable` 会直接报错）。转场途中可以侧滑或切换，页面从当前位置继续。`rememberNavController()` 放在响铃判断外面，
   响铃时页面整体拿出组合，响完回到原来的页面。转场期间的连点由 `push` / `pop` 核对当前页面后忽略。清单中的 `enableOnBackInvokedCallback` 供侧滑返回使用。
 - **引导换步不移动整页**（`SetupScreen.kt`、`GuideScene.kt`）：插画卡、进度和顶栏经 `guideShared` 留在原位，其余内容先淡出再淡入。
   四幅插画画在同一张画布上，按 `rememberGuideWeights` 的占比混合位置，加新插画时要给每个部件写出它在各幅中的位置。
