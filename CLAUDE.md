@@ -79,7 +79,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `LightClock.kt`（光闹钟蓝牙帧、`lightPlan`，纯函数）、`LightClockLink.kt`（扫描、连接、写入、核对）、`LightSync.kt`（后台复查：系统闹钟 + 前台服务）。
   - `Calendar.kt`：`ChinaWorkdayCalendar` / `ChinaHolidayData`（节假日）/ `CadenceSchedule` / `scheduleDayOf`。
   - `MainActivity.kt`：监听 `ringing_asset` 交给 Store、响铃时点亮屏幕 / 响完释放、主题与系统栏。
-  - `ui/`：`App.kt`（三个 tab 横滑翻页 + 悬浮底栏 + 新建闹钟按钮 + 二级页栈 + 响铃页接管）、`AlarmsScreen.kt`（闹钟页、编辑面板）、
+  - `ui/`：`App.kt`（三个 tab 横滑翻页 + 悬浮底栏 + 新建闹钟按钮 + 二级页导航 + 响铃页接管）、`AlarmsScreen.kt`（闹钟页、编辑面板）、
     `LibraryScreen.kt`（鸟鸣页、每日一鸟、xeno-canto 查询）、`SettingsScreen.kt`（设置、权限自检、关于）、`RingScreen.kt`（响铃页）、
     `Page.kt`（页面骨架、主题色、小部件）、`Icons.kt`（图标，Lucide 路径）、`Illustration.kt`（卡通报时鸟）。
 - **覆盖安装的数据迁移**：第一次启动把 Flutter 的 `FlutterSharedPreferences`（键带 `flutter.` 前缀，整数存成 long）原样搬进 `bird_alarm_app`
@@ -88,6 +88,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 设计
 
+- **页面切换用设计库 `CoNavHost`**（`App.kt`），三个 tab 连同悬浮底栏是起始页，二级页用 `composable` 注册。`rememberNavController()` 放在响铃判断外面，
+  响铃时页面整体拿出组合，响完回到原来的页面。转场期间的连点由 `push` / `pop` 核对当前页面后忽略。清单中的 `enableOnBackInvokedCallback` 供侧滑返回使用。
+- **引导换步不移动整页**（`SetupScreen.kt`、`GuideScene.kt`）：插画卡、进度和顶栏经 `guideShared` 留在原位，其余内容先淡出再淡入。
+  四幅插画画在同一张画布上，按 `rememberGuideWeights` 的占比混合位置，加新插画时要给每个部件写出它在各幅中的位置。
+  手机里的画面是真机响铃页截图 `drawable-nodpi/guide_ring_light` 和 `guide_ring_dark`，按应用自己的深浅选用。响铃页改版后要重新截取，裁掉状态栏，等通知横幅收起后再截。
 - 遵循全局 DESIGN.md（`DESIGN_SYSTEM_REVISION = "2026.09.24-coloros17"`，写在 `ui/Page.kt`），界面只用 coloros-ui-kit 的组件和 token。
   库里缺的通用件、库的 bug 修在库里，不在这里另起一套。
 - 主题色是薄荷绿，按设计库 README 的比例自己派生（`BirdThemeColor`）。十六进制只在主题色、冷启动底色（`res/values*/themes.xml`，库 `bgGrouped` 的镜像）和插画里出现。
@@ -125,6 +130,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **「课表」规则**（`RepeatRule.ClassSchedule`）是一个闹钟两个时间：早八那天响 `time`，其余工作日响 `noEarlyTime`，休息日不响。用户明确要求合成一个闹钟，别拆回去。
   某天几点响统一走 `BirdAlarm.timeOn(date)`。
+  没有 Cadence 时编辑面板不提供「课表」，已使用课表规则的闹钟仍显示当前规则。
   保存已启用的课表闹钟、从列表开启课表闹钟都要检查读取课表权限。停用或保存关闭状态不申请。
 - 早八按 `scheduleDayOf()` 判：Cadence 课表里第一节 9 点前开始 = 早八；否则工作日 = 无早八，休息日 = 节假日。**课表里没有这天（没装 Cadence、没授权、超出范围）的工作日按早八**，
   宁可 7 点响，不能 8:30 才响、睡过第一节课。别改成「不知道就当没课」。
@@ -166,6 +172,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   只申请使用期间的大致位置。季节选鸟的开关只改变是否启用，有可用记录时直接开启。权限失效时保留记录，在设置页和权限自检给出开启入口。
   系统对粗略定位最多每 10 分钟更新一次坐标，测试换地方时两次设置位置要间隔 10 分钟以上。
   所在地名称只显示城市，取 `assets/data/cities.json` 中最近的一座，200 公里内没有城市时显示“当前位置”。表中依次为名称、纬度、经度，中国为地级市与自治州驻地，其他地区为首都、一级行政区驻地和十万人以上的城市。
+- **录音检查结果**（`AvailableBirds`）：只在下载和选取每日一鸟时查询 xeno-canto，列表和搜索不得成批查询，官方不鼓励大规模自动请求。结果写在 `noBackupFilesDir/bird_recordings.json`，与密钥无关。
+  有录音的结果长期保留，下载前用 `Http.hasAudio` 确认，失效后重新查询。没有录音的结果保留 30 天。结果在 `Store.ensureNames()` 中先于名录读取。
 - **批量下载**（`AvailableBirds.download` + `BirdDownloadService`）：任务在 `Store.scope` 中执行，`dataSync` 前台服务（通知 id=`1019`）保证退到后台后继续。批量下载期间不发单条录音的通知（1013），结束时才用它显示结果。
   剩余鸟种写在 `noBackupFilesDir/bird_downloads.json`，断网、连续 3 条失败、进程结束或系统时限到达后，由用户在当地鸟鸣页点“继续上次下载”。用户主动停止时清除。服务只能在前台时启动。
 - **面板的未保存改动**：可编辑的面板给 `CoBottomSheet` 传 `dirty`，顶栏的“取消”用 `LocalCoBottomSheetCancel`，保存成功后用 `LocalCoBottomSheetClose`。

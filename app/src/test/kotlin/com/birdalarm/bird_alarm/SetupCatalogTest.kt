@@ -32,6 +32,16 @@ class SetupCatalogTest {
         assertFalse(BirdCity("", 0.0, 179.9).movedFrom(BirdCity("", 0.0, -179.9)))
     }
 
+    @Test fun checkedRecordingsAreKeptAndMissingOnesExpire() {
+        val sound = BirdAlarmAssets.starters[0].copy(id = "xc-1093376", assetPath = null, url = "https://xeno-canto.org/1093376/download")
+        val saved = mapOf(sound.sciName to CheckedBird(sound, 1_000), "Clangula hyemalis" to CheckedBird(null, 1_000))
+        assertEquals(saved, CheckedBird.fromJson(CheckedBird.toJson(saved)))
+        val month = java.util.concurrent.TimeUnit.DAYS.toMillis(30)
+        assertFalse(CheckedBird(sound, 0).expired(month * 12))
+        assertFalse(CheckedBird(null, 0).expired(month - 1))
+        assertTrue(CheckedBird(null, 0).expired(month))
+    }
+
     @Test fun unfinishedDownloadsSurviveARestart() {
         for (saved in listOf(BatchRemaining(listOf("Parus cinereus", "Cuculus canorus"), 1), BatchRemaining(listOf("Parus cinereus"), null))) {
             assertEquals(saved, BatchRemaining.fromJson(saved.toJson()))

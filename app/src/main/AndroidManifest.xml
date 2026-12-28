@@ -34,6 +34,7 @@
         android:icon="@drawable/ic_launcher_bird"
         android:roundIcon="@drawable/ic_launcher_bird"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.BirdAlarm">
         <!-- singleTask：全系统唯一实例。闹钟全屏 / 通知 / 状态栏闹钟芯片等任意途径用
              FLAG_ACTIVITY_NEW_TASK 拉起，都复用同一实例(onNewIntent)，不再在「最近任务」里

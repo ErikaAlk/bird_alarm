@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,9 +43,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import click.erikaalk.coloroskit.CoText
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
 import click.erikaalk.coloroskit.components.CoButtonType
+import click.erikaalk.coloroskit.components.CoSnackBarHost
+import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.birdalarm.bird_alarm.AlarmSoundService
 import com.birdalarm.bird_alarm.BirdQuiz
@@ -54,6 +58,8 @@ import com.birdalarm.bird_alarm.Haptics
 import com.birdalarm.bird_alarm.Store
 import com.birdalarm.bird_alarm.hhmm
 import com.birdalarm.bird_alarm.nativePrefs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** 触发距离取得比较大：半梦半醒时手在屏幕上蹭一下不该把闹钟关掉。别调小。 */
@@ -96,6 +102,9 @@ fun RingScreen(asset: String, trigger: Long) {
     var drag by remember { mutableFloatStateOf(0f) } // dp，向上为负
     var passed by remember { mutableStateOf(false) }
     var fired by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { CoSnackBarState() }
+    var notice by remember { mutableStateOf<Job?>(null) }
 
     // 关闭与贪睡各震一种花样：摸黑操作时，震动是唯一能确认「我刚才到底干了什么」的信号
     fun act(outcome: Swipe) {
@@ -103,7 +112,7 @@ fun RingScreen(asset: String, trigger: Long) {
         if (outcome == Swipe.Snooze && !com.birdalarm.bird_alarm.Permissions.canSchedule(context)) {
             drag = 0f
             passed = false
-            android.widget.Toast.makeText(context, "请先允许精确闹钟，当前响铃将继续", android.widget.Toast.LENGTH_LONG).show()
+            if (notice?.isActive != true) notice = scope.launch { snackbar.show("请先允许精确闹钟，当前响铃将继续") }
             return
         }
         fired = true
@@ -216,6 +225,8 @@ fun RingScreen(asset: String, trigger: Long) {
         } else {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) { controls() }
         }
+        // 放在顶部，避开关闭和贪睡按钮
+        CoSnackBarHost(snackbar, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -273,6 +284,6 @@ private fun SwipeHint(glyph: Glyph, text: String, progress: Float) {
     Row(Modifier.alpha(0.6f + 0.4f * progress).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphIcon(glyph, color, size = 20.dp)
         Spacer(Modifier.width(6.dp))
-        BasicText(text, style = CoTokens.Type.bodyM.toTextStyle().copy(color = color))
+        CoText(text, style = CoTokens.Type.bodyM, color = color)
     }
 }
