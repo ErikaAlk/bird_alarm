@@ -7,6 +7,8 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.LocalActivity
+import com.birdalarm.bird_alarm.Permissions
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
@@ -64,8 +66,9 @@ private fun Context.nearbyCity() = callbackFlow<BirdCity> {
 }
 
 @Composable
-internal fun LocalLocation(onReady: () -> Unit) {
+internal fun LocalLocation(manualAction: (() -> Unit)? = null, onReady: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val ready by rememberUpdatedState(onReady)
     var step by rememberSaveable { mutableStateOf(LocationStep.Request) }
@@ -110,11 +113,23 @@ internal fun LocalLocation(onReady: () -> Unit) {
     }
     Column {
         StatusLine(status)
-        if (step == LocationStep.Failed) {
+        if (step == LocationStep.Failed || manualAction != null) {
             CardGroup {
-                row { p -> CoListItem("重新定位", p, onClick = { step = LocationStep.Request }) }
+                if (step == LocationStep.Failed) {
+                    if (activity != null && context.checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                        !activity.shouldShowRequestPermissionRationale(ACCESS_COARSE_LOCATION)) {
+                        row { p -> CoListItem("打开应用权限设置", p, onClick = { Permissions.open(activity, null) }) }
+                    }
+                    row { p -> CoListItem("重新定位", p, onClick = { step = LocationStep.Request }) }
+                }
                 row { p -> CoListItem("手动选择城市", p, trailing = CoTrailing.Status("选择", arrow = false),
-                    onClick = { manual = true }) }
+                    onClick = manualAction ?: { manual = true }) }
+                if (manualAction != null && Store.city.isNotBlank()) {
+                    row { p -> CoListItem("沿用上次的观鸟记录", p, summary = Store.city, onClick = {
+                        Store.setDawnOption(com.birdalarm.bird_alarm.LOCAL, true)
+                        ready()
+                    }) }
+                }
             }
         }
     }

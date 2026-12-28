@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun DawnSettings(chooseCity: () -> Unit) {
+internal fun DawnSettings(locate: () -> Unit, chooseCity: () -> Unit) {
     val month = rememberMinuteClock().value.monthValue
     val local = Store.calendar[month].orEmpty()
     val count = Store.library.filter { it.nativeRef != null && it.sciName in local }.distinctBy { it.sciName }.size
@@ -25,12 +25,12 @@ internal fun DawnSettings(chooseCity: () -> Unit) {
         row { p ->
             CoListItem("按所在地和季节选鸟", p,
                 summary = when {
-                    !Store.seasonal -> "按城市周围 100 公里的当月观鸟记录筛选"
+                    !Store.seasonal -> "开启时获取大致位置，查询周围 100 公里的当月观鸟记录"
                     count == 0 -> "本月音库没有匹配鸟种，将从全部可用录音中抽取"
                     else -> "${month} 月可随机播放 $count 种当地鸟鸣"
                 },
                 trailing = CoTrailing.Switch(Store.seasonal) {
-                    if (it && Store.city.isBlank()) chooseCity() else Store.setDawnOption(LOCAL, it)
+                    if (it) locate() else Store.setDawnOption(LOCAL, false)
                 })
         }
         if (Store.seasonal) row { p ->
@@ -38,7 +38,7 @@ internal fun DawnSettings(chooseCity: () -> Unit) {
         }
         row { p -> CoListItem("清晨鸟鸣合唱", p, summary = "最多三种鸟鸣依次加入",
             trailing = CoTrailing.Switch(Store.chorus) { Store.setDawnOption(CHORUS, it) }) }
-        row { p -> CoListItem("认鸟挑战", p, summary = "猜猜最先响起的鸟鸣，随时可以关闭闹钟或贪睡",
+        row { p -> CoListItem("认鸟挑战", p, summary = "听声音猜鸟名，开启后会关闭合唱",
             trailing = CoTrailing.Switch(Store.quiz) { Store.setDawnOption(QUIZ, it) }) }
     }
 }

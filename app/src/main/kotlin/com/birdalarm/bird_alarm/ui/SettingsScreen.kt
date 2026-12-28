@@ -65,7 +65,7 @@ import com.birdalarm.bird_alarm.lightEndpointError
 
 private val L = CoTokens.List
 
-enum class SettingsSheet { Webhook, BindId, ApiKey, City }
+enum class SettingsSheet { Webhook, BindId, ApiKey, City, Locate }
 
 @Composable
 fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit, onSetup: () -> Unit) {
@@ -73,7 +73,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
     val s = Store.settings
     val scope = rememberCoroutineScope()
     val savingLight = Store.savingLight
-    var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
+    var sheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     // 弹窗关掉回到前台时 refreshOnResume 会补推一次光闹钟
     val bluetoothAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     BirdPage("设置", state = state, bottomExtra = bottomExtra) {
@@ -92,7 +92,9 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
             }
         }
         groupGap("birdsGap")
-        item(key = "birds") { DawnSettings { sheet = SettingsSheet.City } }
+        item(key = "birds") {
+            DawnSettings(locate = { sheet = SettingsSheet.Locate }, chooseCity = { sheet = SettingsSheet.City })
+        }
         groupGap("lightGap")
         item(key = "light") {
             CardGroup {
@@ -191,6 +193,14 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
         )
         SettingsSheet.ApiKey -> ApiKeySheet { sheet = null }
         SettingsSheet.City -> CitySheet { sheet = null }
+        SettingsSheet.Locate -> CoBottomSheet(onDismissRequest = { sheet = null }, grouped = true) {
+            val close = LocalCoBottomSheetClose.current
+            CoPanelTitleBar("所在地", dismiss = CoBarAction("取消", onClick = close, text = "取消"))
+            Column(Modifier.padding(bottom = L.listBottomPadding)) {
+                LocalLocation(manualAction = { sheet = SettingsSheet.City }) { close() }
+                Footer("经纬度保留一位小数后发给 iNaturalist，响铃时无需定位。")
+            }
+        }
         null -> Unit
     }
 }

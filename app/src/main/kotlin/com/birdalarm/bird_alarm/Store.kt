@@ -172,14 +172,18 @@ object Store {
         val native = nativePrefs(app)
         city = native.getString(CITY, null).orEmpty()
         seasonal = native.getBoolean(LOCAL, false)
-        chorus = native.getBoolean(CHORUS, false)
         quiz = native.getBoolean(QUIZ, false)
+        chorus = native.chorusEnabled()
+        if (quiz && native.getBoolean(CHORUS, false)) native.edit().putBoolean(CHORUS, false).apply()
         calendar = (1..12).associateWith { native.localSpecies(it) }
     }
 
     internal fun setDawnOption(key: String, enabled: Boolean) {
         require(key in setOf(CHORUS, QUIZ, LOCAL))
-        nativePrefs(app).edit().putBoolean(key, enabled).apply()
+        val edit = nativePrefs(app).edit().putBoolean(key, enabled)
+        if (enabled && key == CHORUS) edit.putBoolean(QUIZ, false)
+        if (enabled && key == QUIZ) edit.putBoolean(CHORUS, false)
+        edit.apply()
         loadDawnSettings()
     }
 
