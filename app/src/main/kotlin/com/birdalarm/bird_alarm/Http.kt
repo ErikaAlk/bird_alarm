@@ -14,14 +14,16 @@ internal suspend fun queryData(status: (String) -> Unit, xeno: Boolean = false, 
     try {
         request()
     } catch (e: IOException) {
-        status("查询失败，${if (xeno) e.xenoQueryMessage() else e.userMessage()}，请重试")
+        status(if (xeno && e.keyRejected()) e.xenoQueryMessage() else "查询失败，${e.userMessage()}，请重试")
     } catch (e: org.json.JSONException) {
         status("无法读取查询结果，请稍后重试")
     }
 }
 
+private fun Throwable.keyRejected() = this is HttpStatusException && (code == 401 || code == 403)
+
 internal fun Throwable.xenoQueryMessage(): String = when {
-    this is HttpStatusException && (code == 401 || code == 403) -> "xeno-canto 拒绝了请求，请在“设置”里检查 API Key"
+    keyRejected() -> "xeno-canto 拒绝了请求，请在“设置”里检查 API Key"
     this is org.json.JSONException -> "无法读取 xeno-canto 返回的录音列表，请稍后重试"
     else -> userMessage()
 }

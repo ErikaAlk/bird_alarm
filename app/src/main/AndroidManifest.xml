@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <!-- 批量下载鸟鸣的前台服务 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- 读 Cadence 课表（早八 / 无早八规则用）。Cadence 定义的 dangerous 权限，装了 Cadence 才有意义。 -->
     <uses-permission android:name="click.erikaalk.cadence.permission.READ_SCHEDULE"/>
@@ -78,6 +80,10 @@
             android:name=".LightSyncService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".BirdDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service
             android:name=".AlarmSoundService"
             android:directBootAware="true"

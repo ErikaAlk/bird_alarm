@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
+import com.birdalarm.bird_alarm.BirdPlace
 import com.birdalarm.bird_alarm.SetupStep
 import com.birdalarm.bird_alarm.Store
 import kotlinx.coroutines.launch
@@ -55,7 +56,11 @@ internal fun SetupScreen(exit: (() -> Unit)? = null) {
         SetupStep.Location, SetupStep.Catalog -> SetupStep.Choice
         else -> null
     }
-    val back = { if (previous != null) go(previous) }
+    val back = {
+        BirdPlace.cancel()
+        if (previous != null) go(previous)
+    }
+    var choosingCity by rememberSaveable { mutableStateOf(false) }
     BackHandler(previous != null, onBack = back)
     MorningJourney(step) {
         when (step) {
@@ -76,9 +81,18 @@ internal fun SetupScreen(exit: (() -> Unit)? = null) {
             }
             SetupStep.Location -> BirdPage("查找当地鸟类", onBack = back, largeTitle = false) {
                 item { SetupHeader(3, "查找附近的鸟") }
-                item { LocalLocation { go(SetupStep.Catalog) } }
+                item {
+                    LocalLocation(enable = true, chooseCity = {
+                        BirdPlace.cancel()
+                        choosingCity = true
+                    }) { go(SetupStep.Catalog) }
+                    if (choosingCity) CitySheet(enable = true) { choosingCity = false }
+                }
                 groupGap("skip")
-                stepButton("暂不下载", secondary = true) { go(SetupStep.Done) }
+                stepButton("暂不下载", secondary = true) {
+                    BirdPlace.cancel()
+                    go(SetupStep.Done)
+                }
             }
             SetupStep.Catalog -> LocalBirdsScreen(back, finish = { go(SetupStep.Done) })
             SetupStep.Done -> Unit

@@ -162,6 +162,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **响铃页的盲操手势**（`RingScreen`）：整屏上滑关闭、下滑贪睡，阈值 120dp 或甩动 900dp/s，**松手才执行**。越线极短一震、关闭一记长震、贪睡三记短震，
   **三种必须能闭眼分辨**。震动走 `Haptics`（`Vibrator` + 指定振幅 + `USAGE_ALARM`），**别换成 `performHapticFeedback`**（强度由系统设置决定，实测基本感觉不到）；
   manifest 里的 `VIBRATE` 权限必需。阈值别调小，也别改成单击 / 双击。`RingGestureTest` 守住这几条。
+- **所在地**（`BirdPlace.kt`）：定位、选择城市和自动更新都走 `BirdPlace`，同一时间只有一次更新。跟随定位时在回到前台后检查（15 分钟一次，进入当地鸟鸣页也检查），离开查询中心 50 公里才重新读取观鸟记录。
+  只申请使用期间的大致位置。季节选鸟的开关只改变是否启用，有可用记录时直接开启。权限失效时保留记录，在设置页和权限自检给出开启入口。
+  系统对粗略定位最多每 10 分钟更新一次坐标，测试换地方时两次设置位置要间隔 10 分钟以上。
+  所在地名称只显示城市，取 `assets/data/cities.json` 中最近的一座，200 公里内没有城市时显示“当前位置”。表中依次为名称、纬度、经度，中国为地级市与自治州驻地，其他地区为首都、一级行政区驻地和十万人以上的城市。
+- **批量下载**（`AvailableBirds.download` + `BirdDownloadService`）：任务在 `Store.scope` 中执行，`dataSync` 前台服务（通知 id=`1019`）保证退到后台后继续。批量下载期间不发单条录音的通知（1013），结束时才用它显示结果。
+  剩余鸟种写在 `noBackupFilesDir/bird_downloads.json`，断网、连续 3 条失败、进程结束或系统时限到达后，由用户在当地鸟鸣页点“继续上次下载”。用户主动停止时清除。服务只能在前台时启动。
+- **面板的未保存改动**：可编辑的面板给 `CoBottomSheet` 传 `dirty`，顶栏的“取消”用 `LocalCoBottomSheetCancel`，保存成功后用 `LocalCoBottomSheetClose`。
 - **每日一鸟的照片**（`BirdPhotos`）：先 iNaturalist（**必须带 `photo_license` 过滤**，票数最高的常是 All rights reserved），没有再退到 Wikimedia Commons 物种分类。
   「查失败」和「确实没有」必须分开：失败不写缓存、下次重试，「没有」记 7 天。图片自己下到本地再显示（能设超时、能重试）。**署名不能省**。
 - **鸟鸣库搜索**：`filterNames` 搜索词为空时返回空。完整名称优先，其余按名录顺序补足，最多展示 30 条。
@@ -171,7 +178,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **行尾 ">" 箭头 = 进下一页**（权限自检、关于、xeno-canto 查询）；单个文本输入（webhook、API Key）开面板、行尾只写当前值不带箭头；
   就地执行的动作（测试闹钟）写「运行」；跳外部的行用外链图标。
 - **「还有多久响铃」只在 App 内**（闹钟页大标题下的状态行），不为它加常驻通知。
-- 已知遗留（1.x 就有）：自定义规则一天都不选时**每天都响**（界面如实写「每天」），没有「只响一次」。
+- 已知遗留（1.x 就有）：旧存档中自定义规则的空数组表示**每天都响**，编辑时按七天全选显示，清空后不能保存。没有「只响一次」。
 
 ## 仓库约定
 

@@ -31,7 +31,7 @@ class DownloadNotifier(private val context: Context) {
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
     private var current: Notification? = null
     private var updatedAt = 0L
-    private val openApp = PendingIntent.getActivity(
+    internal val openApp = PendingIntent.getActivity(
         context,
         CONTENT_REQUEST_CODE,
         Intent(context, MainActivity::class.java).apply {
@@ -97,9 +97,9 @@ class DownloadNotifier(private val context: Context) {
         }
     }
 
-    // 下载结束：换成一条普通（可滑掉、几秒后自动消失）的完成/失败提示，不再常驻。
+    // 下载结束：换成一条普通（可滑掉）的完成/失败提示，不再常驻。timeoutMs 为 null 时保留到用户查看。
     @Synchronized
-    fun finish(title: String, text: String) {
+    fun finish(title: String, text: String, timeoutMs: Long? = 8_000) {
         current = null
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
@@ -110,7 +110,7 @@ class DownloadNotifier(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openApp)
-        builder.setTimeoutAfter(8_000)
+        if (timeoutMs != null) builder.setTimeoutAfter(timeoutMs)
         notificationManager.notify(NOTIFICATION_ID, builder.build())
     }
 

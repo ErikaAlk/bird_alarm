@@ -57,7 +57,7 @@ internal fun rememberPermissionChecks(activity: Activity): PermissionChecks {
         version++
         onPauseOrDispose { }
     }
-    return remember(activity, version, Store.alarms, Store.settings.lightSync) {
+    return remember(activity, version, Store.alarms, Store.settings.lightSync, Store.seasonal, Store.followPlace) {
         val status = Permissions.status(activity)
         PermissionChecks(status, status[AlarmPermission.Schedule] == false && !Permissions.hasScheduleProvider(activity))
     }
@@ -96,5 +96,6 @@ private val AlarmPermission.missingImpact: String
         AlarmPermission.ExactAlarm -> "开启后才能安排响铃和贪睡提醒"
         AlarmPermission.Battery -> "省电模式可能限制后台运行，影响准时响铃"
         AlarmPermission.NearbyDevices -> "Home Assistant 离线时无法用蓝牙设置光闹钟"
+        AlarmPermission.Location -> "换到其他地方后，当地鸟类无法自动更新"
         AlarmPermission.Schedule -> "读不到课表，工作日按早八时间响铃"
     }

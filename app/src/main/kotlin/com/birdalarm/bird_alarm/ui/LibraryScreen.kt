@@ -63,6 +63,7 @@ import click.erikaalk.coloroskit.components.CoButtonType
 import click.erikaalk.coloroskit.components.CoDialogButton
 import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoPanelTitleBar
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetCancel
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
@@ -170,7 +171,7 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
         state = state,
         bottomExtra = bottomExtra,
         actions = if (Store.libraryReadOnly) emptyList() else
-            listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, icon = { GlyphIcon(Glyph.Import, it) })),
+            listOf(CoBarAction("导入本地音频", { chooseAudio(null) }, text = "导入")),
     ) {
         // 搜索框放在最上面，输入后才显示名录。
         item(key = "search") {
@@ -188,12 +189,14 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
                 recordingRows(recordings, searching = true)
             }
             if (search.error != null) {
-                item { CoListItem("重新查询录音", CoCardPosition.Full, summary = search.error, onClick = search.retry) }
+                groupGap("searchErrorGap")
+                item(key = "searchError") { CoListItem("重新查询录音", CoCardPosition.Full, summary = search.error, onClick = search.retry) }
             }
             if (matches == null || names.isEmpty() || search.scanning && results.isEmpty()) {
                 item(key = "searchLoading") { CoLoading() }
             } else if (Store.settings.xenoApiKey.isBlank() && matches.orEmpty().isNotEmpty()) {
-                item { CoListItem("填写 API Key 查看可下载的鸟鸣", CoCardPosition.Full, onClick = promptForKey) }
+                groupGap("searchKeyGap")
+                item(key = "searchKey") { CoListItem("填写 API Key 查看可下载的鸟鸣", CoCardPosition.Full, onClick = promptForKey) }
             } else if (results.isEmpty() && recordings.isEmpty() && search.error == null) {
                 item(key = "noResult") { CoEmptyState("无搜索结果") }
             } else if (results.isNotEmpty()) {
@@ -206,8 +209,13 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
         if (term.isEmpty()) {
             groupGap("nearbyGap")
             item(key = "localBirds") {
-                CoListItem("下载当地鸟鸣", CoCardPosition.Full, summary = AvailableBirds.batchStatus.ifBlank { Store.city }.ifBlank { null },
-                    trailing = CoTrailing.Arrow, onClick = onLocal)
+                val nearby = Store.calendar[today.monthValue].orEmpty()
+                val owned = Store.library.filter { it.nativeRef != null && it.sciName in nearby }.distinctBy { it.sciName }.size
+                CoListItem("当地鸟鸣", CoCardPosition.Full, summary = when {
+                    AvailableBirds.running -> AvailableBirds.batchStatus
+                    Store.city.isBlank() -> null
+                    else -> "本月有记录 ${nearby.size} 种，音库已有 $owned 种"
+                }, trailing = CoTrailing.Arrow, onClick = onLocal)
             }
         }
         if (daily != null) {
@@ -221,7 +229,10 @@ fun LibraryScreen(bottomExtra: Dp, state: LazyListState, onLocal: () -> Unit, on
             recordingRows(other, searching = false)
         }
         if (!Store.libraryReadOnly) {
-            item(key = "clearLibrary") { ClearLibrary(library) }
+            if (library.any { !it.builtIn }) {
+                groupGap("clearGap")
+                item(key = "clearLibrary") { ClearLibrary(library) }
+            }
             item(key = "libraryFooter") { Footer("音库共 ${library.size} 条鸟鸣，响铃时随机播放可用的本机录音") }
         }
     }
@@ -294,7 +305,7 @@ fun SoundRow(
             val source = if (sound.localMissing) "本地文件不可用" else sound.source
             RowText(metaText(listOfNotNull(number, source)), maxLines = 1)
         }
-        IconButton(Glyph.ChevronDown, actionLabel("录音详情"), { details = true })
+        IconButton(Glyph.Info, actionLabel("录音详情"), { details = true })
         if (onAdd != null && !Store.libraryReadOnly) IconButton(Glyph.Plus, "加入音库", { onAdd(sound) })
         when {
             downloading -> DownloadState(sound.id)
@@ -333,12 +344,13 @@ internal fun RecordingDetails(sound: BirdSound, onDismiss: () -> Unit) {
     val draft = RecordingCredit(recordist.trim(), source.trim(), license.trim())
     val sourceError = draft.sourceUrl.isNotEmpty() && !isWebLink(draft.sourceUrl)
     val licenseError = draft.licenseUrl.isNotEmpty() && !isWebLink(draft.licenseUrl)
-    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true, dirty = editing && draft != credit) {
         val close = LocalCoBottomSheetClose.current
+        val cancel = LocalCoBottomSheetCancel.current
         val dismiss = if (editing) "取消" else "关闭"
         CoPanelTitleBar(
             "录音详情",
-            dismiss = CoBarAction(dismiss, close, text = dismiss),
+            dismiss = CoBarAction(dismiss, cancel, text = dismiss),
             confirm = when {
                 !editable -> null
                 !editing -> CoBarAction("编辑", { editing = true }, text = "编辑")
@@ -375,7 +387,7 @@ internal fun RecordingDetails(sound: BirdSound, onDismiss: () -> Unit) {
         if (deleting && editable) {
             CoAlertDialog(
                 onDismissRequest = { deleting = false },
-                title = "删除「${sound.cnName}」的这条录音？",
+                title = "要删除“${sound.cnName}”的这条录音吗？",
                 message = if (sound.localPath != null) "应用内的录音文件将被删除，无法恢复。" else "这条在线录音将从音库中移除。",
                 buttons = listOf(
                     CoDialogButton("取消") { deleting = false },
