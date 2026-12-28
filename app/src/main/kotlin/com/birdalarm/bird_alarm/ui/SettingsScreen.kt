@@ -357,14 +357,14 @@ fun AboutScreen(onBack: () -> Unit) {
         item(key = "contactTitle") { CoCategoryTitle("致谢") }
         item(key = "contact") {
             CardGroup {
-                row { p -> ExternalRow("原始项目", p, "oastwy/bird_alarm") { open("https://github.com/oastwy/bird_alarm") } }
+                row { p -> ExternalRow("原始项目", p, "ylmyg/bird_alarm") { open("https://github.com/ylmyg/bird_alarm") } }
                 row { p -> ExternalRow("小宇宙", p) { open("https://www.xiaoyuzhoufm.com/podcast/6688a873ae8e21859ade308b") } }
                 row { p -> ExternalRow("小红书", p) { open("https://www.xiaohongshu.com/user/profile/6516e3ef00000000240167e9") } }
                 row { p -> ExternalRow("哔哩哔哩", p) { open("https://space.bilibili.com/3546850323860358") } }
             }
         }
         item(key = "contactFooter") {
-            Footer("感谢 oastwy 创作了最初的鸟瘾闹钟。以上频道由原作者运营，原作者对后续改动不承担责任。")
+            Footer("感谢 ylmyg 创作了最初的鸟瘾闹钟。以上频道由原作者运营，原作者对后续改动不承担责任。")
         }
     }
 }
