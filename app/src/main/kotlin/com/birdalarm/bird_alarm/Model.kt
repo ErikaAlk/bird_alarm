@@ -145,6 +145,7 @@ data class BirdSound(
     // 每次回到前台重新检查，文件可用性不写入备份。
     val localMissing: Boolean = false,
     val localBytes: Long? = null,
+    val credit: RecordingCredit? = null,
 ) {
     val playable: Boolean get() = !localMissing && (!url.isNullOrEmpty() || localPath != null || assetPath != null)
     internal fun checkLocalFile(): BirdSound {
@@ -164,6 +165,7 @@ data class BirdSound(
             localPath?.let { put("localPath", it) }
             localBytes?.let { put("localBytes", it) }
             assetPath?.let { put("assetPath", it) }
+            credit?.let { put("credit", it.toJson()) }
         }
 
     companion object {
@@ -179,6 +181,7 @@ data class BirdSound(
             localPath = json.optStringOrNull("localPath"),
             localBytes = json.optLong("localBytes").takeIf { it > 0 },
             assetPath = json.optStringOrNull("assetPath"),
+            credit = if (json.isNull("credit")) null else RecordingCredit.fromJson(json.getJSONObject("credit")),
         )
 
         fun listFromJson(raw: String): List<BirdSound> = JSONArray(raw).let { a -> (0 until a.length()).map { fromJson(a.getJSONObject(it)) } }

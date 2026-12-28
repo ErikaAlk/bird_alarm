@@ -150,6 +150,36 @@ object Store {
     private var nameIndex: Map<String, BirdName> = emptyMap()
     var settings by mutableStateOf(AppSettings())
         private set
+    internal var city by mutableStateOf("")
+        private set
+    internal var seasonal by mutableStateOf(false)
+        private set
+    internal var chorus by mutableStateOf(false)
+        private set
+    internal var quiz by mutableStateOf(false)
+        private set
+    internal var calendar by mutableStateOf<Map<Int, Set<String>>>(emptyMap())
+        private set
+
+    private fun loadDawnSettings() {
+        val native = nativePrefs(app)
+        city = native.getString(CITY, null).orEmpty()
+        seasonal = native.getBoolean(LOCAL, false)
+        chorus = native.getBoolean(CHORUS, false)
+        quiz = native.getBoolean(QUIZ, false)
+        calendar = (1..12).associateWith { native.localSpecies(it) }
+    }
+
+    internal fun setDawnOption(key: String, enabled: Boolean) {
+        require(key in setOf(CHORUS, QUIZ, LOCAL))
+        nativePrefs(app).edit().putBoolean(key, enabled).apply()
+        loadDawnSettings()
+    }
+
+    internal fun useCity(place: BirdCity, months: Map<Int, Set<String>>) {
+        nativePrefs(app).edit().calendar(place.name, months).apply()
+        loadDawnSettings()
+    }
     internal var lightStatus by mutableStateOf(LightStatus(""))
         private set
     private val speciesQueries = SpeciesQueries()
@@ -222,6 +252,7 @@ object Store {
         kv = PrefsStore(prefs)
         migrateFromFlutter()
         settings = readSettings()
+        loadDawnSettings()
         val storedAlarms = prefs.getString(KEY_ALARMS, null)
         if (storedAlarms == null) {
             alarms = initialAlarms()
@@ -1020,18 +1051,63 @@ object Store {
 
     private suspend fun changeLibrary(
         newFile: File? = null,
+        onDeleted: (suspend (List<BirdSound>) -> Unit)? = null,
         change: (List<BirdSound>) -> List<BirdSound>,
     ): Boolean = libraryLock.withLock {
         check(!libraryReadOnly)
         val next = change(library)
         if (next === library) return@withLock true
+        // 主线程在等待磁盘写入前先排除待删除的路径，到点广播只能选取保留的录音。
+        if (onDeleted != null) AlarmControl.saveSoundPool(app, next)
         if (!writeRecords(KEY_LIBRARY) { BirdSound.listToJson(next.filterNot { it.builtIn }) }) {
+            if (onDeleted != null) updateSoundPool()
             if (newFile != null) withContext(Dispatchers.IO) { java.nio.file.Files.deleteIfExists(newFile.toPath()) }
             return@withLock false
         }
         library = next
-        updateSoundPool()
+        if (onDeleted == null) updateSoundPool() else onDeleted(next)
         true
+    }
+
+    internal fun updateCredit(sound: BirdSound, credit: RecordingCredit) {
+        if (sound.builtIn || !canEditLibrary()) return
+        scope.launch {
+            val saved = changeLibrary { records ->
+                records.map {
+                    if ((it.id == sound.id && it.localPath == sound.localPath) || it.id == "${sound.id}-local") {
+                        it.copy(credit = credit)
+                    } else it
+                }
+            }
+            if (!saved) toast(LIBRARY_WRITE_ERROR)
+        }
+    }
+
+    internal fun deleteSounds(selected: List<BirdSound>) {
+        if (!canEditLibrary()) return
+        val targets = selected.filterNot { it.builtIn }.toSet()
+        if (targets.isEmpty()) return
+        scope.launch {
+            var busy = false
+            var failures = 0
+            val saved = changeLibrary(onDeleted = { remaining ->
+                if (targets.any { it.id == previewing }) stopPreview()
+                failures = withContext(Dispatchers.IO) {
+                    removeRecordingFiles(targets.toList(), remaining, app.dataDir)
+                }
+            }) { current ->
+                busy = AlarmControl.ringingAsset(app) != null || !current.containsAll(targets) || targets.any {
+                    isDownloading(it.id) || isDownloading(it.id.removeSuffix("-local")) || isDownloading("species-${it.sciName}")
+                }
+                if (busy) current else current.filterNot { it in targets }
+            }
+            when {
+                busy -> toast("录音正在使用或已更新，请稍后重试")
+                !saved -> toast(LIBRARY_WRITE_ERROR)
+                failures > 0 -> toast("已移除录音，$failures 个文件未能删除")
+                else -> toast("已删除 ${targets.size} 条录音")
+            }
+        }
     }
 
     private fun updateSoundPool() {
@@ -1135,8 +1211,7 @@ object Store {
 
     private fun parseXeno(body: String): List<BirdSound> {
         val recordings = JSONObject(body).optJSONArray("recordings") ?: return emptyList()
-        return (0 until recordings.length()).mapNotNull { i ->
-            val item = recordings.getJSONObject(i)
+        return List(recordings.length()) { recordings.getJSONObject(it) }.sortedBy(::recordingRank).mapNotNull { item ->
             val file = item.optStringOrNull("file")?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("//")) "https:$it" else it } ?: return@mapNotNull null
             val sci = "${item.optString("gen")} ${item.optString("sp")}".trim()
             val en = item.optStringOrNull("en") ?: ""
@@ -1146,6 +1221,7 @@ object Store {
                 enName = en, sciName = sci,
                 source = "xeno-canto #${item.optString("id")} · ${item.optString("cnt")} · ${item.optString("q")}",
                 url = file,
+                credit = recordingCredit(item),
             )
         }
     }
@@ -1192,21 +1268,21 @@ object Store {
         request.start()
     }
 
-    /** 按鸟种下载：先在 xeno-canto 找一条质量 C 以上的录音，再下载。进度挂在 species-学名 上，名录和每日一鸟都看得到。 */
+    /** 按鸟种下载时，在 A、B 级录音中优先选择背景干扰少的录音。 */
     fun downloadSpecies(bird: BirdName, onMissingKey: () -> Unit) {
         if (!canEditLibrary()) return
         val parts = bird.sci.split(Regex("\\s+"))
         if (parts.size < 2) return
         val aliasId = "species-${bird.sci}"
         if (isDownloading(aliasId)) return
-        val url = xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 20) ?: return onMissingKey()
+        val url = xenoUrl("gen:${parts[0]} sp:${parts[1]} q:\">C\"", 100) ?: return onMissingKey()
         val request = scope.launch(start = CoroutineStart.LAZY) {
             val recording = try {
                 withContext(Dispatchers.IO) {
                     val body = Http.get(url)
                     ensureActive()
-                    parseXeno(body).firstOrNull()
-                } ?: throw IllegalStateException("xeno-canto 上没有这种鸟的录音")
+                    parseXeno(body).firstOrNull { it.sciName.equals(bird.sci, ignoreCase = true) }
+                } ?: throw IllegalStateException("没有找到该鸟种的 A、B 级录音")
             } catch (e: Exception) {
                 ensureActive()
                 toast("下载失败：${e.xenoQueryMessage()}")
@@ -1277,7 +1353,9 @@ object Store {
             }
             // 音库里原来那条只能在线播放的，下完就被本机这条替换掉
             val saved = changeLibrary(File(checkNotNull(downloaded.localPath))) { current ->
-                current.filterNot { it.id == downloaded.id || it.id == sound.id } + downloaded
+                val previous = current.firstOrNull { it.id == downloaded.id || it.id == sound.id }
+                val updated = downloaded.copy(credit = previous?.credit ?: downloaded.credit)
+                current.filterNot { it.id == downloaded.id || it.id == sound.id } + updated
             }
             check(saved) { LIBRARY_WRITE_ERROR }
             if (previewing == sound.id) stopPreview()

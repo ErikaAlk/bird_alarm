@@ -9,25 +9,29 @@ object BirdAlarmAssets {
      */
     const val LEGACY_PREFIX = "flutter_assets/assets/"
 
-    /** 内置 10 种鸟鸣，都来自 xeno-canto。 */
+    private const val SA = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+    private const val ND = "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+
+    /** 按 xeno-canto 各录音页上的署名和授权登记。 */
     val starters = listOf(
-        starter("cuculus_micropterus", "四声杜鹃", "Indian Cuckoo", "Cuculus micropterus", "1101770"),
-        starter("cuculus_canorus", "大杜鹃", "Common Cuckoo", "Cuculus canorus", "1102893"),
-        starter("spilornis_cheela", "蛇雕", "Crested Serpent Eagle", "Spilornis cheela", "1094944"),
-        starter("francolinus_pintadeanus", "中华鹧鸪", "Chinese Francolin", "Francolinus pintadeanus", "1034127"),
-        starter("horornis_fortipes", "强脚树莺", "Brown-flanked Bush Warbler", "Horornis fortipes", "1088414"),
-        starter("horornis_canturians", "远东树莺", "Manchurian Bush Warbler", "Horornis canturians", "1041519"),
-        starter("parus_cinereus", "大山雀", "Cinereous Tit", "Parus cinereus", "1093376"),
-        starter("dacelo_novaeguineae", "笑翠鸟", "Laughing Kookaburra", "Dacelo novaeguineae", "1086676"),
-        starter("psophodes_olivaceus", "绿啸冠鸫", "Eastern Whipbird", "Psophodes olivaceus", "1088985"),
-        starter("eudynamys_scolopaceus", "噪鹃", "Asian Koel", "Eudynamys scolopaceus", "1101779"),
+        starter("cuculus_micropterus", "四声杜鹃", "Indian Cuckoo", "Cuculus micropterus", "1101770", "Bo Shunqi 薄顺奇", SA),
+        starter("cuculus_canorus", "大杜鹃", "Common Cuckoo", "Cuculus canorus", "1102893", "brickegickel", SA),
+        starter("spilornis_cheela", "蛇雕", "Crested Serpent Eagle", "Spilornis cheela", "1094944", "Bo Shunqi 薄顺奇", SA),
+        starter("francolinus_pintadeanus", "中华鹧鸪", "Chinese Francolin", "Francolinus pintadeanus", "1034127", "Ding Li Yong", ND),
+        starter("horornis_fortipes", "强脚树莺", "Brown-flanked Bush Warbler", "Horornis fortipes", "1088414", "wu555", SA),
+        starter("horornis_canturians", "远东树莺", "Manchurian Bush Warbler", "Horornis canturians", "1041519", "Lim Ying Hien 林勇贤", ND),
+        starter("parus_cinereus", "大山雀", "Cinereous Tit", "Parus cinereus", "1093376", "Ashwini Bhatia", SA),
+        starter("dacelo_novaeguineae", "笑翠鸟", "Laughing Kookaburra", "Dacelo novaeguineae", "1086676", "Marc Anderson", ND),
+        starter("psophodes_olivaceus", "绿啸冠鸫", "Eastern Whipbird", "Psophodes olivaceus", "1088985", "Marc Anderson", ND),
+        starter("eudynamys_scolopaceus", "噪鹃", "Asian Koel", "Eudynamys scolopaceus", "1101779", "Bo Shunqi 薄顺奇", SA),
     )
 
-    private fun starter(file: String, cn: String, en: String, sci: String, xc: String) = BirdSound(
+    private fun starter(file: String, cn: String, en: String, sci: String, xc: String, recordist: String, license: String) = BirdSound(
         id = "starter-" + file.replace('_', '-'),
         cnName = cn, enName = en, sciName = sci,
         source = "内置鸟鸣 · xeno-canto #$xc",
         assetPath = "sounds/$file.m4a",
+        credit = RecordingCredit(recordist, "https://xeno-canto.org/$xc", license),
     )
 
     val sounds: List<String> get() = starters.mapNotNull { it.assetPath }

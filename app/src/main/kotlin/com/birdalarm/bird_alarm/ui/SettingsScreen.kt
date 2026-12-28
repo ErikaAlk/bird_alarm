@@ -68,7 +68,7 @@ import com.birdalarm.bird_alarm.lightEndpointError
 
 private val L = CoTokens.List
 
-enum class SettingsSheet { Webhook, BindId, ApiKey }
+enum class SettingsSheet { Webhook, BindId, ApiKey, City }
 
 @Composable
 fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () -> Unit, onOpenAbout: () -> Unit) {
@@ -94,6 +94,8 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
                 }
             }
         }
+        groupGap("birdsGap")
+        item(key = "birds") { DawnSettings { sheet = SettingsSheet.City } }
         groupGap("lightGap")
         item(key = "light") {
             CardGroup {
@@ -190,6 +192,7 @@ fun SettingsScreen(bottomExtra: Dp, state: LazyListState, onOpenPermissions: () 
             }, onDismiss = { sheet = null },
         )
         SettingsSheet.ApiKey -> ApiKeySheet { sheet = null }
+        SettingsSheet.City -> CitySheet { sheet = null }
         null -> Unit
     }
 }
@@ -318,6 +321,8 @@ private fun ExternalRow(title: String, position: CoCardPosition, summary: String
 /** 关于页保留原作者致谢与免责说明。 */
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
+    var credit by remember { mutableStateOf<com.birdalarm.bird_alarm.BirdSound?>(null) }
+    credit?.let { RecordingDetails(it) { credit = null } }
     val context = LocalContext.current
     fun open(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     val c = CoTokens.Color
@@ -345,7 +350,9 @@ fun AboutScreen(onBack: () -> Unit) {
         item(key = "thanks") {
             CardGroup {
                 BirdAlarmAssets.starters.forEach { sound ->
-                    row { p -> CoListItem(sound.cnName, p, trailing = CoTrailing.Status("XC" + sound.source.substringAfter('#'), arrow = false)) }
+                    row { p -> CoListItem(sound.cnName, p, summary = sound.credit?.recordist,
+                        trailing = CoTrailing.Status(sound.credit?.licenseName.orEmpty(), arrow = false),
+                        onClick = { credit = sound }) }
                 }
             }
         }
