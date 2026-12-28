@@ -4,6 +4,8 @@ import android.Manifest.permission.ACCESS_COARSE_LOCATION
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.location.Location
+import android.os.SystemClock
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,12 +35,25 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.round
+import java.util.concurrent.TimeUnit
 
 private enum class LocationStep { Request, Waiting, Locate, Failed }
+
+internal fun usableBirdLocation(ageNanos: Long, accuracyMeters: Float) =
+    ageNanos in 0L..TimeUnit.MINUTES.toNanos(15) && accuracyMeters > 0f && accuracyMeters <= 20_000f
+
+private fun Location.usable() = hasAccuracy() &&
+    usableBirdLocation(SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos, accuracy)
+
+private fun Location.asCity() = BirdCity("当前位置附近", round(latitude * 10) / 10, round(longitude * 10) / 10)
 
 private fun Context.nearbyCity() = callbackFlow<BirdCity> {
     val manager = getSystemService(LocationManager::class.java)
     if (manager == null || checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        close()
+        return@callbackFlow
+    }
+    if (!LocationManagerCompat.isLocationEnabled(manager)) {
         close()
         return@callbackFlow
     }
@@ -50,15 +65,20 @@ private fun Context.nearbyCity() = callbackFlow<BirdCity> {
         close()
         return@callbackFlow
     }
+    // 粗略定位可能被系统限频。按开机时间比较，避免手动校时影响记录有效期。
+    val recent = providers.mapNotNull { manager.getLastKnownLocation(it) }
+        .filter { it.usable() }.maxByOrNull { it.elapsedRealtimeNanos }
+    if (recent != null) {
+        trySend(recent.asCity())
+        close()
+        return@callbackFlow
+    }
     val signals = providers.map { CancellationSignal() }
     var remaining = providers.size
-    fun approximate(value: Double) = round(value * 10) / 10
     providers.forEachIndexed { index, provider ->
         LocationManagerCompat.getCurrentLocation(manager, provider, signals[index],
             ContextCompat.getMainExecutor(this@nearbyCity)) { location ->
-            if (location != null) {
-                trySend(BirdCity("当前位置附近", approximate(location.latitude), approximate(location.longitude)))
-            }
+            if (location != null && location.usable()) trySend(location.asCity())
             if (--remaining == 0) close()
         }
     }
@@ -92,10 +112,17 @@ internal fun LocalLocation(manualAction: (() -> Unit)? = null, onReady: () -> Un
             LocationStep.Locate -> {
                 status = "正在获取大致位置…"
                 val city = flow {
-                    emit(withTimeoutOrNull(15_000) { context.nearbyCity().firstOrNull() })
+                    emit(withTimeoutOrNull(30_000) { context.nearbyCity().firstOrNull() })
                 }.flowWithLifecycle(lifecycle).first()
                 if (city == null) {
-                    failed("无法获取大致位置，请检查手机定位开关或手动选择城市")
+                    val manager = context.getSystemService(LocationManager::class.java)
+                    failed(when {
+                        context.checkSelfPermission(ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED ->
+                            "未获得位置权限，可以手动选择城市"
+                        manager == null || !LocationManagerCompat.isLocationEnabled(manager) ->
+                            "请打开手机定位或手动选择城市"
+                        else -> "手机暂时没有可用的位置记录，请重新定位或手动选择城市"
+                    })
                 } else {
                     queryData(::failed) {
                         val months = withContext(Dispatchers.IO) {

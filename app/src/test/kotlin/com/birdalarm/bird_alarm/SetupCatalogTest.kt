@@ -4,8 +4,19 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
+import com.birdalarm.bird_alarm.ui.usableBirdLocation
 
 class SetupCatalogTest {
+    @Test fun locationMustBeRecentAndAccurateEnoughForRegionalBirds() {
+        val limit = java.util.concurrent.TimeUnit.MINUTES.toNanos(15)
+        assertTrue(usableBirdLocation(limit, 20_000f))
+        assertFalse(usableBirdLocation(limit + 1, 1_000f))
+        assertFalse(usableBirdLocation(-1, 1_000f))
+        assertFalse(usableBirdLocation(0, 20_001f))
+        assertFalse(usableBirdLocation(0, 0f))
+        assertFalse(usableBirdLocation(0, Float.NaN))
+    }
+
     @Test fun firstLaunchUpgradeAndResumptionAreSeparate() {
         assertEquals(SetupStep.Permissions, initialStep(null, false))
         assertEquals(SetupStep.Done, initialStep(null, true))
