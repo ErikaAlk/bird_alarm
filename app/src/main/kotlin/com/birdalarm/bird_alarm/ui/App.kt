@@ -22,7 +22,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import click.erikaalk.coloroskit.components.CoAccessory
@@ -31,6 +30,7 @@ import click.erikaalk.coloroskit.components.CoNavItem
 import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.motion.CoNavHost
 import click.erikaalk.coloroskit.motion.CoPageTransitions
+import click.erikaalk.coloroskit.motion.coPage
 import click.erikaalk.coloroskit.motion.coPageHost
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.birdalarm.bird_alarm.Permissions
@@ -93,7 +93,7 @@ fun BirdAlarmApp() {
                 transitionSpec = { CoPageTransitions.enter() togetherWith CoPageTransitions.exit() }, label = "离开引导") { ready ->
                 if (!ready) SetupScreen()
                 else holder.SaveableStateProvider("pages") { CoNavHost(nav, TABS) {
-                    composable(TABS) {
+                    coPage(TABS) {
                         Box(Modifier.fillMaxSize().background(CoTokens.Color.bgGrouped.current)) {
                             HorizontalPager(pager) { page ->
                                 // 既能点底栏也能左右滑动翻页
@@ -126,11 +126,11 @@ fun BirdAlarmApp() {
                             )
                         }
                     }
-                    composable(Route.Xeno.name) { XenoScreen(pop) }
-                    composable(Route.LocalBirds.name) { LocalBirdsScreen(pop) }
-                    composable(Route.Setup.name) { SetupScreen(pop) }
-                    composable(Route.Permissions.name) { PermissionScreen(pop) }
-                    composable(Route.About.name) { AboutScreen(pop) }
+                    coPage(Route.Xeno.name) { XenoScreen(pop) }
+                    coPage(Route.LocalBirds.name) { LocalBirdsScreen(pop) }
+                    coPage(Route.Setup.name) { SetupScreen(pop) }
+                    coPage(Route.Permissions.name) { PermissionScreen(pop) }
+                    coPage(Route.About.name) { AboutScreen(pop) }
                 } }
             }
             CoSnackBarHost(Store.snackbar, Modifier.align(Alignment.BottomCenter))
