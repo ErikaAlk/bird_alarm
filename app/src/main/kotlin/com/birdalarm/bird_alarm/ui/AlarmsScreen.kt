@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -91,13 +92,13 @@ private val L = CoTokens.List
 
 /** 独立卡片列表（闹钟）每张 86dp，卡间 12dp（DESIGN §6）。 */
 private val AlarmCardHeight = 86.dp
-private val AlarmCardGap = 12.dp
+private val AlarmCardGap = L.cardGapMin
 
 /** 判定「双击」的时间窗口。星期格自己按时间戳判双击，单击零延迟（onDoubleTap 会让单击等 300ms 才生效）。 */
 private const val DOUBLE_TAP_MS = 320L
 
 @Composable
-fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
+fun AlarmsScreen(bottomExtra: Dp, state: LazyListState, onEdit: (BirdAlarm) -> Unit) {
     // 同一时间保留存储顺序，与排程选择响铃标签时的顺序一致。
     val alarms = remember(Store.alarms) { Store.alarms.sortedBy { it.time } }
     val switchLabels = remember(alarms) {
@@ -121,7 +122,7 @@ fun AlarmsScreen(bottomExtra: Dp, onEdit: (BirdAlarm) -> Unit) {
         canSchedule = Permissions.canSchedule(activity)
         onPauseOrDispose { }
     }
-    BirdPage("闹钟", bottomExtra = bottomExtra) {
+    BirdPage("闹钟", state = state, bottomExtra = bottomExtra) {
         item(key = "status") {
             val remaining by rememberRingRemaining()
             if (!canSchedule && (remaining != null || alarms.any { it.enabled })) {
