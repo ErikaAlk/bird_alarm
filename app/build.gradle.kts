@@ -40,7 +40,7 @@ android {
 }
 
 dependencies {
-    implementation("click.erikaalk.backup:sdk:0.1.0")
+    implementation(project(":cloud-backup"))
     // 界面只用设计库的组件和 token（全局 DESIGN.md 第 2 章），includeBuild 替换成本地模块
     implementation("click.erikaalk.coloroskit:kit")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))

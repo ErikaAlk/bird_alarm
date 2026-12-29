@@ -62,11 +62,10 @@
 
 准备 JDK 17 和 Android SDK 37。项目的 `minSdk` 为 26，`targetSdk` 为 36。
 
-构建前，将以下三个仓库放在同一父目录下。[settings.gradle.kts](settings.gradle.kts) 会向上查找两个本地依赖。
+构建前，将以下两个仓库放在同一父目录下。[settings.gradle.kts](settings.gradle.kts) 会向上查找设计库。
 
 - `bird_alarm` 为本项目。
 - `coloros-ui-kit/android` 提供界面组件。
-- `app-cloud-backup/android` 提供云端备份功能。
 
 在本项目根目录执行以下命令构建通用 APK。
 
@@ -90,6 +89,7 @@ $env:JAVA_TOOL_OPTIONS = '-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'
 - 切换页面的动画还在播放时，可以直接侧滑返回。
 - 「当地鸟鸣」支持后台批量下载、随机下载和继续上次下载。
 - 录音可用性检查结果保存在手机上，减少重复查询。
+- 「云端备份」把加密后的数据保存到自己的 WebDAV 服务器，支持每日自动备份和历史恢复。说明见 [cloud-backup](cloud-backup/README.md)。
 
 ## 数据来源与致谢
 

@@ -26,7 +26,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 架构
 
-`BirdApplication` 在首次解锁后的 `attachBaseContext()` 安装共享云端备份，早于业务读取设置；锁定启动完全跳过凭据加密存储与 WorkManager。进程在解锁前已经启动时，`BootReceiver` 的解锁分支和 `MainActivity` 会补齐初始化。恢复或取消恢复后等待 `Store.syncAfterRestore()` 完成实际闹钟重排，再清理恢复记录。SDK 与协议见同级 `app-cloud-backup`。
+`BirdApplication` 在首次解锁后的 `attachBaseContext()` 安装云端备份，早于业务读取设置；锁定启动完全跳过凭据加密存储与 WorkManager。进程在解锁前已经启动时，`BootReceiver` 的解锁分支和 `MainActivity` 会补齐初始化。恢复或取消恢复后等待 `Store.syncAfterRestore()` 完成实际闹钟重排，再清理恢复记录。模块与备份格式见 `cloud-backup/README.md`。
 
 单 Activity + Compose 界面 + 原生闹钟引擎（沿用 1.x 的 Kotlin 引擎，没重写）。
 
