@@ -93,7 +93,7 @@ $env:JAVA_TOOL_OPTIONS = '-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'
 
 ## 数据来源与致谢
 
-感谢 **ylmyg** 创作了最初的[鸟瘾闹钟](https://github.com/ylmyg/bird_alarm)。原作者对本分支的后续改动不承担责任。可以在[小宇宙](https://www.xiaoyuzhoufm.com/podcast/6688a873ae8e21859ade308b)、[小红书](https://www.xiaohongshu.com/user/profile/6516e3ef00000000240167e9)和[哔哩哔哩](https://space.bilibili.com/3546850323860358)找到原作者。
+感谢 **ylmyg** 创作了最初的[鸟瘾闹钟](https://github.com/ylmyg/bird_alarm)。
 
 - 内置录音来自 [xeno-canto](https://xeno-canto.org/)。在「设置 → 关于鸟瘾闹钟 → 内置鸟鸣」里点击鸟名，可以查看录音者和许可协议。各条录音的来源也列在 [BirdAlarmAssets.kt](app/src/main/kotlin/com/birdalarm/bird_alarm/BirdAlarmAssets.kt) 中。
 - 「每日一鸟」的照片来自 iNaturalist 和 Wikimedia Commons，卡片上标有作者和许可协议。
