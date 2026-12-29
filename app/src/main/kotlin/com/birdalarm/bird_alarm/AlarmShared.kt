@@ -3,7 +3,6 @@ package com.birdalarm.bird_alarm
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -64,18 +63,6 @@ internal fun prepareAlarmWake(context: Context, tag: String, postingNotification
     return locked || asleep
 }
 
-// 响铃时把主界面(MainActivity, 含 showWhenLocked)带到前台、由应用内响铃页接管的 Intent。
-// 这四个 flag 与 launch_alarm 是绕过 Android 14+ BAL 的关键，集中一处，避免某路径漏 flag 导致全屏弹不出来。
-fun fullScreenAlarmIntent(context: Context): Intent {
-    return Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        putExtra("launch_alarm", true)
-    }
-}
-
 // 排 / 取消「闹钟广播」用的 PendingIntent（请求码区分多路：1001/1004 主闹钟、1005 贪睡）。
 // 取消时只查找原来的广播，避免改写已经排队的时刻。
 fun alarmBroadcastPendingIntent(context: Context, requestCode: Int, at: Long = 0L): PendingIntent {
@@ -96,7 +83,7 @@ fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false)
         AlarmReceiver.showSnoozeNotification(context, triggerAt, exact = false)
         return
     }
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val alarmManager = context.getSystemService(AlarmManager::class.java)
     val show = alarmShowIntent(context, 1018)
     val registered = if (checkExisting) alarmManager.nextAlarmClock else null
     if (registered == null || !keepRegisteredAlarm(
@@ -111,7 +98,7 @@ fun armSnooze(context: Context, triggerAt: Long, checkExisting: Boolean = false)
 // 撤掉贪睡(1005)一律走这里：闹钟和 snooze_until 要一起清，只撤闹钟不清记录的话，
 // 界面会以为还有贪睡在等、响铃结束时跳过重排（AlarmControl.snoozePending）。
 fun cancelSnooze(context: Context) {
-    (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+    context.getSystemService(AlarmManager::class.java)
         .cancel(alarmBroadcastPendingIntent(context, AlarmSoundService.SNOOZE_REQUEST_CODE))
     nativePrefs(context).edit().remove(AlarmSoundService.SNOOZE_UNTIL).apply()
     context.getSystemService(NotificationManager::class.java).cancel(AlarmReceiver.SNOOZE_NOTIFICATION_ID)
@@ -124,18 +111,9 @@ fun restoreSnooze(context: Context, now: Long) {
     else cancelSnooze(context)
 }
 
-// setAlarmClock 的 show-intent：点系统状态栏「下一个闹钟」芯片时打开本应用（仅查看入口，不带 launch_alarm）。
-private fun alarmShowIntent(context: Context, requestCode: Int = 1001): PendingIntent {
-    val intent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
-    }
-    return PendingIntent.getActivity(
-        context, requestCode, intent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-}
+// setAlarmClock 的 show-intent：点系统状态栏「下一个闹钟」芯片时打开本应用。
+private fun alarmShowIntent(context: Context, requestCode: Int = 1001): PendingIntent =
+    openAppPendingIntent(context, requestCode)
 
 fun preAlarmPendingIntent(context: Context, triggerAtMillis: Long): PendingIntent {
     return PendingIntent.getBroadcast(
@@ -144,14 +122,14 @@ fun preAlarmPendingIntent(context: Context, triggerAtMillis: Long): PendingInten
         Intent(context, AlarmReceiver::class.java)
             .setAction(AlarmReceiver.ACTION_PRE_ALARM)
             .putExtra(AlarmReceiver.EXTRA_TRIGGER_AT, triggerAtMillis),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        REPLACE_PENDING,
     )
 }
 
 // 响铃前 10 分钟安排倒计时通知（Live Update）；若已不足 10 分钟则立即显示。
 fun schedulePreAlarmCountdown(context: Context, triggerAtMillis: Long) {
     val leadAt = triggerAtMillis - AlarmReceiver.PRE_ALARM_LEAD_MILLIS
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val alarmManager = context.getSystemService(AlarmManager::class.java)
     if (leadAt <= System.currentTimeMillis()) {
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))
         AlarmReceiver.showCountdownNotification(context, triggerAtMillis)
@@ -165,37 +143,17 @@ fun schedulePreAlarmCountdown(context: Context, triggerAtMillis: Long) {
 
 // 「已守护」常驻通知：普通低优先级通知（非前台服务），保留可见反馈但不把进程钉在前台。
 fun showGuardNotification(context: Context) {
-    val notificationManager =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    val channel = NotificationChannel(
-        MainActivity.GUARD_CHANNEL_ID, "鸟瘾闹钟守护", NotificationManager.IMPORTANCE_LOW
-    ).apply {
-        description = "已设定的下一次鸟鸣闹钟提示"
-        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        setShowBadge(false)
-    }
-    notificationManager.createNotificationChannel(channel)
-    val contentIntent = PendingIntent.getActivity(
-        context, MainActivity.GUARD_CONTENT_REQUEST_CODE,
-        Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
-        },
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-    val notification = Notification.Builder(context, MainActivity.GUARD_CHANNEL_ID)
+    val manager = publicChannel(
+        context, MainActivity.GUARD_CHANNEL_ID, "鸟瘾闹钟守护", NotificationManager.IMPORTANCE_LOW, "已设定的下一次鸟鸣闹钟提示",
+    ) { setShowBadge(false) }
+    val notice = Notification.Builder(context, MainActivity.GUARD_CHANNEL_ID)
+        .setContentTitle("鸟瘾闹钟已启用").setContentText("下一次鸟鸣闹钟已守护")
         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-        .setContentTitle("鸟瘾闹钟已启用")
-        .setContentText("下一次鸟鸣闹钟已守护")
+        .setContentIntent(openAppPendingIntent(context, MainActivity.GUARD_CONTENT_REQUEST_CODE))
         .setCategory(Notification.CATEGORY_STATUS)
-        .setOngoing(true)
-        .setAutoCancel(false)
-        .setShowWhen(false)
         .setVisibility(Notification.VISIBILITY_PUBLIC)
-        .setContentIntent(contentIntent)
-        .build()
-    notificationManager.notify(MainActivity.GUARD_NOTIFICATION_ID, notification)
+        .setOngoing(true).setShowWhen(false)
+    manager.notify(MainActivity.GUARD_NOTIFICATION_ID, notice.build())
 }
 
 // 在 triggerAtMillis 排一个完整闹钟：精确闹钟(setAlarmClock + setExactAndAllowWhileIdle) +
@@ -205,7 +163,7 @@ fun armAlarmAt(context: Context, triggerAtMillis: Long, checkExisting: Boolean =
         clearRegularNotifications(context)
         return
     }
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val alarmManager = context.getSystemService(AlarmManager::class.java)
     val show = alarmShowIntent(context)
     val registered = if (checkExisting) alarmManager.nextAlarmClock else null
     // 到点前重新登记会受到系统最短等待时间限制。仅保留系统仍能确认的同一条正式排程。
@@ -342,7 +300,7 @@ object AlarmControl {
     }
 
     private fun disarmRegular(context: Context) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1001))
         alarmManager.cancel(alarmBroadcastPendingIntent(context, 1004))
         alarmManager.cancel(preAlarmPendingIntent(context, 0L))

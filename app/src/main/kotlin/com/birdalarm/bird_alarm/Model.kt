@@ -203,7 +203,7 @@ data class BirdSound(
     }
 }
 
-/** IOC / AviList 名录里的一种鸟。 */
+/** IOC 名录里的一种鸟。 */
 data class BirdName(val sci: String, val display: String, val cn: String, val en: String) {
     fun matchesExactly(query: String): Boolean =
         display.equals(query, true) || cn.equals(query, true) || en.equals(query, true) || sci.equals(query, true)

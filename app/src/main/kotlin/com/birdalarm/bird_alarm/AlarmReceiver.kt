@@ -2,7 +2,6 @@ package com.birdalarm.bird_alarm
 
 import android.app.AlarmManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -63,27 +62,12 @@ class AlarmReceiver : BroadcastReceiver() {
         // 先确定鸟鸣供响铃页显示。后台广播阶段申请音频焦点会被系统拒绝。
         NativeAlarmPlayer.ensureRingingAsset(context)
 
-        val serviceRequested = try {
-            val soundIntent = Intent(context, AlarmSoundService::class.java)
-                .setAction(AlarmSoundService.ACTION_RING)
-                .setData(ringActionUri(context))
-            context.startForegroundService(soundIntent) != null
-        } catch (_: Exception) {
-            false
-        }
+        val serviceRequested = AlarmSoundService.requestRinging(context)
         val fullScreen = prepareAlarmWake(context, "bird_alarm:alarm_wake", postingNotification = serviceRequested)
         if (!serviceRequested) NativeAlarmPlayer.start(context)
 
-        // 响铃通知统一由 AlarmSoundService 负责（含全屏意图 + 关闭/贪睡动作），这里不再
-        // 单独 notify(1001)，避免抢同一 id。锁屏/息屏时尝试直接拉起全屏响铃页——targetSdk 36 上
-        // 后台 startActivity 多半被 BAL 拦掉（已 try/catch 吞掉），真正的全屏兜底靠响铃通知的
-        // setFullScreenIntent + MainActivity 的 showWhenLocked；亮屏已解锁时只用通知，不打断用户。
-        if (fullScreen) {
-            try {
-                context.startActivity(fullScreenAlarmIntent(context))
-            } catch (_: Exception) {
-            }
-        }
+        // 响铃通知只由 AlarmSoundService 发出，这里发同一编号会互相覆盖。手机正在使用时不打开响铃页。
+        if (fullScreen) showRingPage(context)
 
         // 仅贪睡到点时，正式闹钟和倒计时仍在等待。撤销后重排会推迟几秒内即将响起的闹钟。
         if (regularTrigger != null) {
@@ -152,34 +136,17 @@ class AlarmReceiver : BroadcastReceiver() {
             blocked: Boolean = false,
         ) {
             if (triggerAt <= 0L) return
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                COUNTDOWN_CHANNEL_ID,
-                "鸟瘾闹钟倒计时",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "响铃前的倒计时提醒"
+            val notificationManager = publicChannel(
+                context, COUNTDOWN_CHANNEL_ID, "鸟瘾闹钟倒计时", NotificationManager.IMPORTANCE_DEFAULT, "响铃前的倒计时提醒",
+            ) {
                 // 倒计时和贪睡只显示剩余时间，避免在预定响铃前播放系统提示音。
                 setSound(null, null)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            notificationManager.createNotificationChannel(channel)
             if (!notificationManager.countdownEnabled()) {
                 countdownBlocked = true
                 return
             }
 
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                COUNTDOWN_CONTENT_REQUEST_CODE,
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
             // 同一时刻可能重新安排了另一组闹钟，旧通知只能操作显示时的来源。
             val cancelUri = android.net.Uri.parse("birdalarm://cancel/$snooze/$triggerAt").buildUpon()
             if (!snooze) AlarmControl.groupAt(context, triggerAt).sorted().forEach { cancelUri.appendQueryParameter("alarm", it) }
@@ -191,7 +158,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     .setData(cancelUri.build())
                     .putExtra(EXTRA_SNOOZE, snooze)
                     .putExtra(EXTRA_TRIGGER_AT, triggerAt),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                REPLACE_PENDING,
             )
 
             val builder = Notification.Builder(context, COUNTDOWN_CHANNEL_ID)
@@ -206,7 +173,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(triggerAt)
                 .setShowWhen(!blocked)
-                .setContentIntent(contentIntent)
+                .setContentIntent(openAppPendingIntent(context, COUNTDOWN_CONTENT_REQUEST_CODE))
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, if (snooze) "结束贪睡" else "跳过本次", cancelIntent)
             if (blocked) {
                 builder.setTimeoutAfter((triggerAt - System.currentTimeMillis()).coerceAtLeast(1L))
@@ -219,11 +186,10 @@ class AlarmReceiver : BroadcastReceiver() {
 
         // 只跳过通知对应的正式闹钟，保留正在响铃和等待贪睡的时刻。
         private fun cancelUpcoming(context: Context, skipTriggerAt: Long, ids: Set<String>) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val alarmManager = context.getSystemService(AlarmManager::class.java)
             listOf(1001, 1004).forEach { alarmManager.cancel(alarmBroadcastPendingIntent(context, it)) }
             alarmManager.cancel(preAlarmPendingIntent(context, 0L))
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val notificationManager = context.getSystemService(NotificationManager::class.java)
             notificationManager.cancel(COUNTDOWN_NOTIFICATION_ID)
             notificationManager.cancel(MainActivity.GUARD_NOTIFICATION_ID)
             AlarmControl.skip(context, skipTriggerAt, ids)

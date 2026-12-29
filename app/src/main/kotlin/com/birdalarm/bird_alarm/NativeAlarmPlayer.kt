@@ -78,7 +78,7 @@ object NativeAlarmPlayer {
     private var fadeStartedAt = 0L
     private var fadeSeconds = 0
 
-    fun isPlaying(): Boolean = player?.isPlaying == true
+    fun isPlaying(): Boolean = player.let { it != null && it.isPlaying }
     fun isPlayingOrRecovering(): Boolean = restart != null || isPlaying()
 
     // 首次解锁前也能读取渐响秒数。0 表示直接按设定音量播放。
@@ -239,33 +239,9 @@ object NativeAlarmPlayer {
             val mediaPlayer = MediaPlayer()
             created = mediaPlayer
             register(mediaPlayer)
+            mediaPlayer.openRecording(appContext, assetPath, required = voice == null)
             mediaPlayer.setAudioAttributes(attributes)
             mediaPlayer.isLooping = true
-            try {
-                val localFile = File(assetPath)
-                if (assetPath.startsWith("/") && localFile.exists()) {
-                    // 下载到本机的鸟鸣是普通文件，按文件路径直接播放。
-                    mediaPlayer.setDataSource(localFile.absolutePath)
-                } else {
-                    appContext.assets.openFd(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use { descriptor ->
-                        mediaPlayer.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
-                    }
-                }
-            } catch (failure: Exception) {
-                if (voice != null) throw failure
-                try {
-                    val file = File(appContext.createDeviceProtectedStorageContext().cacheDir, assetPath.substringAfterLast('/'))
-                    appContext.assets.open(assetPath.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use { input ->
-                        file.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    mediaPlayer.setDataSource(file.absolutePath)
-                } catch (_: Exception) {
-                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                        ?: throw IllegalStateException("no playable alarm source")
-                    mediaPlayer.setDataSource(appContext, uri)
-                }
-            }
             fun begin() {
                 val initialVolume = volumeFor(voice)
                 mediaPlayer.setVolume(initialVolume, initialVolume)
@@ -285,30 +261,41 @@ object NativeAlarmPlayer {
         }
     }
 
-    private fun releasePlayer(context: Context) {
-        fadeHandler.removeCallbacksAndMessages(null)
-        companions.forEach { it.release() }
-        companions.clear()
-        player?.run {
-            player = null
-            try {
-                release()
-            } finally {
-                // 通知操作传入 Service，必须用申请时的应用级 AudioManager 归还焦点。
-                context.applicationContext.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
-            }
+    /** 下载和导入的录音是本机文件，内置鸟鸣在安装包里。[required] 的录音读不出来时改用系统闹铃，保证到点有声音。 */
+    private fun MediaPlayer.openRecording(app: Context, path: String, required: Boolean) {
+        try {
+            if (File(path).isAbsolute) setDataSource(path)
+            else app.assets.openFd(path.removePrefix(BirdAlarmAssets.LEGACY_PREFIX)).use(::setDataSource)
+        } catch (failure: Exception) {
+            if (!required) throw failure
+            val system = listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE)
+                .firstNotNullOfOrNull(RingtoneManager::getDefaultUri) ?: throw failure
+            reset()
+            setDataSource(app, system)
         }
     }
 
+    private fun releasePlayer(context: Context) {
+        fadeHandler.removeCallbacksAndMessages(null)
+        companions.onEach(MediaPlayer::release).clear()
+        val lead = player ?: return
+        player = null
+        try {
+            lead.release()
+        } finally {
+            // 通知操作传入 Service，必须用申请时的应用级 AudioManager 归还焦点。
+            context.applicationContext.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
+        }
+    }
+
+    /** 结束本轮响铃。界面监听 ringing_asset 的变化来关闭响铃页。 */
     fun stop(context: Context) {
-        interruptedSong = null
         cancelRestart()
         releasePlayer(context)
-        nativePrefs(context)
-            .edit()
-            .remove("ringing_asset")
-            .remove(CHORUS_PATHS)
-            .putBoolean("launch_alarm", false)
-            .apply()
+        interruptedSong = null
+        with(nativePrefs(context).edit()) {
+            listOf("ringing_asset", CHORUS_PATHS, "launch_alarm").forEach(::remove)
+            apply()
+        }
     }
 }

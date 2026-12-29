@@ -56,7 +56,7 @@ class TextTest {
 
     @Test
     fun `完整鸟名优先于前面几十个部分匹配的鸟种`() {
-        val data = org.json.JSONArray(java.io.File("src/main/assets/data/avilist_ioc_names.json").readText())
+        val data = org.json.JSONArray(java.io.File("src/main/assets/data/ioc_names.json").readText())
         val catalog = (0 until data.length()).map { index ->
             val item = data.getJSONObject(index)
             BirdName(item.optString("sci"), item.optString("display"), item.optString("cn"), item.optString("en"))
