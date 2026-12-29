@@ -84,7 +84,15 @@ $env:JAVA_TOOL_OPTIONS = '-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'
 
 ## 更新记录
 
-### 2026-12-28 · 2.0.6（当前源码）
+### 2026-12-29 · 2.0.7（当前源码）
+
+- 重新编写响铃服务、播放器和录音转码。录音无法读取时，仍会播放系统闹铃。
+- 换上新的应用图标，关于页和「每日一鸟」的占位插图使用同一只鸟。
+- 「云端备份」会把较大的备份分段上传，音库超过 100 MB 也能备份到 Cloudflare 代理的服务器。
+- 鸟种名录更新到 IOC World Bird List 15.2。
+- 源代码采用 Apache License 2.0。
+
+### 2026-12-28 · 2.0.6
 
 - 切换页面的动画还在播放时，可以直接侧滑返回。
 - 「当地鸟鸣」支持后台批量下载、随机下载和继续上次下载。
@@ -99,5 +107,18 @@ $env:JAVA_TOOL_OPTIONS = '-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'
 
 - 内置录音来自 [xeno-canto](https://xeno-canto.org/)。在「设置 → 关于鸟瘾闹钟 → 内置鸟鸣」里点击鸟名，可以查看录音者和许可协议。各条录音的来源也列在 [BirdAlarmAssets.kt](app/src/main/kotlin/com/birdalarm/bird_alarm/BirdAlarmAssets.kt) 中。
 - 「每日一鸟」的照片来自 iNaturalist 和 Wikimedia Commons，卡片上标有作者和许可协议。
-- 鸟种名录来自 IOC / AviList，当地观鸟记录来自 iNaturalist。
+- 鸟种名录由 [IOC World Bird List 15.2](https://www.worldbirdnames.org/) 的多语言名录生成，按 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 授权使用，只保留学名、中文名和英文名。生成工具是 [update_names.py](tools/update_names.py)。当地观鸟记录来自 iNaturalist。
 - 内置城市坐标来自 GeoNames，按 CC BY 4.0 授权使用。城市搜索使用 Open-Meteo，节假日与调休数据来自 timor.tech。
+
+## 许可
+
+Copyright 2026 ErikaAlk
+
+本仓库当前版本的源代码和应用图标按 [Apache License 2.0](LICENSE) 授权。
+
+以下内容由各自的权利人授权，使用时遵守对应的许可协议：
+
+- `app/src/main/assets/sounds` 中的录音采用 CC BY-NC-SA 4.0 或 CC BY-NC-ND 4.0，均不允许商业使用。每条录音的录音者和许可协议列在 [BirdAlarmAssets.kt](app/src/main/kotlin/com/birdalarm/bird_alarm/BirdAlarmAssets.kt) 中。
+- `app/src/main/assets/data` 中的鸟种名录采用 CC BY 3.0，城市坐标采用 CC BY 4.0。
+
+Git 历史中的早期版本包含 [ylmyg/bird_alarm](https://github.com/ylmyg/bird_alarm) 的代码和素材，权利归原作者所有，不在本许可证的授权范围内。

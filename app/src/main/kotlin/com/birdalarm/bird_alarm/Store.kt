@@ -377,7 +377,7 @@ object Store {
     suspend fun ensureNames() = catalog.join()
 
     private fun loadNames(): List<BirdName> {
-        val array = JSONArray(app.assets.open("data/avilist_ioc_names.json").use { it.readBytes().toString(Charsets.UTF_8) })
+        val array = JSONArray(app.assets.open("data/ioc_names.json").use { it.readBytes().toString(Charsets.UTF_8) })
         check(array.length() > 0) { "内置鸟种名录为空" }
         return (0 until array.length()).map { i ->
             array.getJSONObject(i).let { BirdName(it.optString("sci"), it.optString("display"), it.optString("cn"), it.optString("en")) }
@@ -1438,7 +1438,7 @@ object Store {
     private fun prepareRecording(source: File, id: String): String {
         val target = File.createTempFile("recording-", ".m4a", source.parentFile)
         try {
-            AudioTranscoder.transcode(source.path, target.path, 2.5f)
+            AudioTranscoder.transcode(source, target, 2.5f)
             val directory = soundsDir()
             val name = safeFileName(id)
             val destination = File(directory, "$name.m4a")

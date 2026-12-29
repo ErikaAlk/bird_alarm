@@ -459,7 +459,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Column(Modifier.padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        CartoonBird(LocalCoDark.current, Modifier.size(96.dp))
+                        ClockBird(Modifier.size(96.dp))
                         BasicText(
                             if (p.failed) "照片加载失败，点按重试" else "暂无照片",
                             style = CoTokens.Type.bodyXS.toTextStyle().copy(color = CoTokens.Color.label2.current),

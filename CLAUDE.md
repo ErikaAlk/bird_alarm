@@ -57,7 +57,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     进程中断后，`BirdApplication.onCreate` 将旧的 `ringing_asset` 暂存在内存并清除界面标记。系统以空 Intent 重建服务或重新投递当轮 URI 时仅取回一次原鸟鸣，保留原触发时刻。已登记贪睡、主动关闭和新的响铃都不能恢复旧播放。
     媒体服务中断时，`NativeAlarmPlayer` 按播放器实例和当前触发时刻校验，释放失效播放器和音频焦点，延续渐响进度重建一次播放器。关闭、贪睡和新一轮播放取消待执行的恢复。
     测试倒计时用 `elapsedRealtime` 记录截止时间。仅在服务重建、没有正在响铃或贪睡的闹钟且未超过截止时间 10 秒时恢复。测试时间不进入正式队列。测试倒计时持有最多 11 秒的局部唤醒锁，取消、开始响铃或服务销毁时释放。
-  - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
+  - `RingNotification.kt`：响铃服务的三种前台通知，以及打开主界面和响铃页的 Intent、公开显示的通知渠道，接收器和排程共用。
+  - `NativeAlarmPlayer.kt`：`MediaPlayer` 播放，主鸟读取失败时改用系统闹铃；`ensureRingingAsset()` 在响铃那一刻随机选鸟并写入 `ringing_asset`；闹铃渐响（读 `fade_in_seconds`）。
   - `BirdAlarmAssets.kt`：内置 10 种鸟鸣（`starters`，音库和原生共用这一份）。
     加载自定义音库与导出备份使用 `BirdSound.savedLibrary`，编号必须非空、唯一且不能使用内置前缀。恢复旧备份时先逐条迁移路径。已保存的音库无法解析时进入只读状态，保留原始偏好值与引擎响铃列表，禁止新增录音、替换或下载。
     本机录音准备试听失败时后台复查音轨和时长。不可用路径与响铃列表一起写入设备偏好，不进入备份。回到前台或重新选择录音时复查不可用文件，媒体服务重启和超时不标记文件损坏。
@@ -81,7 +82,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `MainActivity.kt`：监听 `ringing_asset` 交给 Store、响铃时点亮屏幕 / 响完释放、主题与系统栏。
   - `ui/`：`App.kt`（三个 tab 横滑翻页 + 悬浮底栏 + 新建闹钟按钮 + 二级页导航 + 响铃页接管）、`AlarmsScreen.kt`（闹钟页、编辑面板）、
     `LibraryScreen.kt`（鸟鸣页、每日一鸟、xeno-canto 查询）、`SettingsScreen.kt`（设置、权限自检、关于）、`RingScreen.kt`（响铃页）、
-    `Page.kt`（页面骨架、主题色、小部件）、`Icons.kt`（图标，Lucide 路径）、`Illustration.kt`（卡通报时鸟）。
+    `Page.kt`（页面骨架、主题色、小部件）、`Icons.kt`（图标，Lucide 路径）、`Illustration.kt`（吉祥物，与桌面图标共用 `drawable/bird_clock.xml`）。
 - **覆盖安装的数据迁移**：第一次启动把 Flutter 的 `FlutterSharedPreferences`（键带 `flutter.` 前缀，整数存成 long）原样搬进 `bird_alarm_app`
   （`Store.migrateFromFlutter`，只搬一次，原文件不删）。Flutter 下载的鸟鸣在 `app_flutter/bird_sounds/`，音库里存的是绝对路径，照用。
   Flutter 版给引擎的内置鸟鸣路径带 `flutter_assets/assets/` 前缀，播放和取鸟名时都先去掉它（`BirdAlarmAssets.LEGACY_PREFIX`），覆盖安装后还没打开 App 就响也不会退成系统铃声。
@@ -194,4 +195,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `origin` = `ErikaAlk`（用户的 fork）；`upstream` = 原作者 `ylmyg`。改动推到 `origin` 并在 `origin` 上开 PR，不直推默认分支。`gh` 默认仓库已设为 `ErikaAlk/bird_alarm`。
 - 每次改动同步 `README.md` 的「更新记录」（带日期 + 版本号，倒序置顶）与代码同提交。
 - 关于页有原作者致谢与免责说明，改关于页时务必保留。
+- 源代码按 Apache License 2.0 授权，录音、名录和城市数据按各自的许可协议使用，范围写在 `README.md` 的「许可」。不要合入 `upstream` 的代码和素材，它没有许可证。
+- 鸟种名录 `assets/data/ioc_names.json` 由 `tools/update_names.py` 从 IOC 官方文件生成，升级版本时同步关于页和 `README.md` 里的版本号。
 - `install.ps1` / `鸟瘾闹钟-修复方案.html` 在 `.gitignore` 里，是本地工具 / 文档。

@@ -325,7 +325,7 @@ fun AboutScreen(onBack: () -> Unit) {
     fun open(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     BirdPage("关于", onBack = onBack) {
         item(key = "header") {
-            CoAppInfoHeader("鸟瘾闹钟", "v" + BuildConfig.VERSION_NAME) { CartoonBird(LocalCoDark.current, Modifier.fillMaxSize()) }
+            CoAppInfoHeader("鸟瘾闹钟", "v" + BuildConfig.VERSION_NAME) { ClockBird(Modifier.fillMaxSize()) }
         }
         item(key = "aboutText") {
             CoCard {
@@ -351,7 +351,7 @@ fun AboutScreen(onBack: () -> Unit) {
         item(key = "thanksFooter") {
             Footer(
                 "内置鸟鸣来自 xeno-canto，一个由全球鸟友共同维护的野生鸟声共享平台，感谢以上录音的上传者，所有录音均按 Creative Commons 授权使用。" +
-                    "“每日一鸟”的照片来自 iNaturalist 与 Wikimedia Commons，只取 CC 授权的图片，作者与许可证标在卡片上。鸟种名录来自 IOC / AviList。城市数据来自 GeoNames，按 CC BY 4.0 授权使用。",
+                    "“每日一鸟”的照片来自 iNaturalist 与 Wikimedia Commons，只取 CC 授权的图片，作者与许可证标在卡片上。鸟种名录来自 IOC World Bird List 15.2，按 CC BY 3.0 授权使用。城市数据来自 GeoNames，按 CC BY 4.0 授权使用。",
             )
         }
         item(key = "contactTitle") { CoCategoryTitle("致谢") }
