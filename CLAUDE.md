@@ -193,7 +193,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 仓库约定
 
 - `origin` = `ErikaAlk`（用户的 fork）；`upstream` = 原作者 `ylmyg`。改动推到 `origin` 并在 `origin` 上开 PR，不直推默认分支。`gh` 默认仓库已设为 `ErikaAlk/bird_alarm`。
-- 每次改动同步 `README.md` 的「更新记录」（带日期 + 版本号，倒序置顶）与代码同提交。
+- 更新记录统一写入根目录的 [CHANGELOG.md](CHANGELOG.md)，注明日期和版本号，按时间倒序排列，与代码同提交。README 只保留链接。
 - 关于页有原作者致谢与免责说明，改关于页时务必保留。
 - 源代码按 Apache License 2.0 授权，录音、名录和城市数据按各自的许可协议使用，范围写在 `README.md` 的「许可」。不要合入 `upstream` 的代码和素材，它没有许可证。
 - 鸟种名录 `assets/data/ioc_names.json` 由 `tools/update_names.py` 从 IOC 官方文件生成，升级版本时同步关于页和 `README.md` 里的版本号。
