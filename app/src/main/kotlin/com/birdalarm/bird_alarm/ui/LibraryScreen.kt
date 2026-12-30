@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -80,6 +81,7 @@ import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.components.CoSearchBar
 import click.erikaalk.coloroskit.components.CoSearchBarState
 import click.erikaalk.coloroskit.components.CoTrailing
+import click.erikaalk.coloroskit.material.CoCircleShape
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.coloroskit.tokens.LocalCoDark
 import com.birdalarm.bird_alarm.BirdName
@@ -459,7 +461,7 @@ private fun DailyBirdCard(bird: BirdName, promptForKey: () -> Unit) {
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Column(Modifier.padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        ClockBird(Modifier.size(96.dp))
+                        BirdMascot(Modifier.padding(bottom = 8.dp).size(64.dp).clip(CoCircleShape))
                         BasicText(
                             if (p.failed) "照片加载失败，点按重试" else "暂无照片",
                             style = CoTokens.Type.bodyXS.toTextStyle().copy(color = CoTokens.Color.label2.current),

@@ -2,7 +2,7 @@
     <background android:drawable="@color/launcher_background" />
     <foreground>
         <inset
-            android:drawable="@drawable/bird_clock"
-            android:inset="23%" />
+            android:drawable="@drawable/bird"
+            android:inset="24%" />
     </foreground>
 </adaptive-icon>

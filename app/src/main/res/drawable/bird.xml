@@ -1,0 +1,28 @@
+<!-- 侧身的白色小鸟，配 launcher_background 底色使用。应用图标、关于页和没有照片的每日一鸟共用。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <group android:translateY="1.2">
+        <!-- 嘴 -->
+        <path
+            android:fillColor="#FFC247"
+            android:pathData="M55,20.4 L62.2,23.4 L55.6,26.4 Z"
+            android:strokeColor="#FFC247"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.6" />
+        <!-- 身体与尾羽 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M43.5,10 C51.5,10 57,16 57,24 C57,40.5 47,51.5 32.5,51.5 C23,51.5 16,47 12,40.4 L2.4,35.4 Q0.4,33.6 3,32.6 C15,30.6 24,27 28.8,18.8 C32,13 37,10 43.5,10 Z" />
+        <!-- 翅膀 -->
+        <path
+            android:fillColor="#BFE8DC"
+            android:pathData="M9.4,37.8 C20,36.6 24.6,28 34,28 C40.6,28 44,32 43.2,36.8 C42,43.4 34.4,46.4 26.6,45.2 C19.4,44.2 13.8,41.4 9.4,37.8 Z" />
+        <!-- 眼睛 -->
+        <path
+            android:fillColor="#1D3530"
+            android:pathData="M44.1,20.6 a2.5,2.5 0,1 0,5 0 a2.5,2.5 0,1 0,-5 0" />
+    </group>
+</vector>

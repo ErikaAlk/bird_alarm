@@ -325,7 +325,7 @@ fun AboutScreen(onBack: () -> Unit) {
     fun open(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     BirdPage("关于", onBack = onBack) {
         item(key = "header") {
-            CoAppInfoHeader("鸟瘾闹钟", "v" + BuildConfig.VERSION_NAME) { ClockBird(Modifier.fillMaxSize()) }
+            CoAppInfoHeader("鸟瘾闹钟", "v" + BuildConfig.VERSION_NAME) { BirdMascot(Modifier.fillMaxSize()) }
         }
         item(key = "aboutText") {
             CoCard {
