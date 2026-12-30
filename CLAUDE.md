@@ -82,7 +82,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `MainActivity.kt`：监听 `ringing_asset` 交给 Store、响铃时点亮屏幕 / 响完释放、主题与系统栏。
   - `ui/`：`App.kt`（三个 tab 横滑翻页 + 悬浮底栏 + 新建闹钟按钮 + 二级页导航 + 响铃页接管）、`AlarmsScreen.kt`（闹钟页、编辑面板）、
     `LibraryScreen.kt`（鸟鸣页、每日一鸟、xeno-canto 查询）、`SettingsScreen.kt`（设置、权限自检、关于）、`RingScreen.kt`（响铃页）、
-    `Page.kt`（页面骨架、主题色、小部件）、`Icons.kt`（图标，Lucide 路径）、`Illustration.kt`（吉祥物，与桌面图标共用 `drawable/bird_clock.xml`）。
+    `Page.kt`（页面骨架、主题色、小部件）、`Icons.kt`（图标，Lucide 路径）、`Illustration.kt`（吉祥物，与桌面图标共用 `drawable/bird.xml`）。
 - **覆盖安装的数据迁移**：第一次启动把 Flutter 的 `FlutterSharedPreferences`（键带 `flutter.` 前缀，整数存成 long）原样搬进 `bird_alarm_app`
   （`Store.migrateFromFlutter`，只搬一次，原文件不删）。Flutter 下载的鸟鸣在 `app_flutter/bird_sounds/`，音库里存的是绝对路径，照用。
   Flutter 版给引擎的内置鸟鸣路径带 `flutter_assets/assets/` 前缀，播放和取鸟名时都先去掉它（`BirdAlarmAssets.LEGACY_PREFIX`），覆盖安装后还没打开 App 就响也不会退成系统铃声。
