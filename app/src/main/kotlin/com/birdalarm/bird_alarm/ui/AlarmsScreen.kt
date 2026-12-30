@@ -152,7 +152,7 @@ fun AlarmsScreen(bottomExtra: Dp, state: LazyListState, onEdit: (BirdAlarm) -> U
         } else if (alarms.isEmpty()) item(key = "empty") { CoEmptyState("暂无闹钟") }
         if (canSchedule && Store.scheduleUnavailable && alarms.any { it.enabled && it.rule == RepeatRule.ClassSchedule }) {
             item(key = "scheduleUnavailable") {
-                Footer("暂时无法读取课表，课表闹钟将在工作日按早八时间响铃。")
+                Footer("课表未能完整更新。已知日期沿用上次课表，缺少记录的工作日按早八时间响铃。")
                 Spacer(Modifier.height(AlarmCardGap))
             }
         }
@@ -340,7 +340,7 @@ private fun ruleDetail(rule: RepeatRule, days: Set<Int>, time: LocalTime, noEarl
     RepeatRule.Weekdays -> if (days.isEmpty()) "请选择响铃的日子" else weekdaysText(days)
     RepeatRule.ChinaWorkdays -> "周末和法定节假日不响，调休补班日照常响"
     RepeatRule.ChinaHolidays -> "周末和法定节假日响，调休补班日不响"
-    RepeatRule.ClassSchedule -> "有早八时 ${time.hhmm()} 响，其余工作日 ${noEarlyTime.hhmm()} 响。读不到课表时，工作日按早八时间响。"
+    RepeatRule.ClassSchedule -> "有早八时 ${time.hhmm()} 响，其余工作日 ${noEarlyTime.hhmm()} 响。课表更新失败时沿用已有记录，缺少记录的工作日按早八时间响。"
 }
 
 @Composable

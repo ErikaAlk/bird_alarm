@@ -9,6 +9,15 @@ import java.time.ZoneId
 /** 灯开始亮之后这段时间内不改它的设置：日出最长持续 30 分钟，改时间会打断正在亮的日出。HA 侧用同一个值。 */
 const val LIGHT_GLOW_MINUTES = 40L
 
+/** 在日出前留出一次蓝牙连接时间，避免上次复查后 HA 断电，或重试时间越过日出。 */
+internal fun lightCheckDelay(times: List<Long>, now: Long, normal: Duration): Duration {
+    val next = times.filter { it > now }.minOrNull() ?: return normal
+    val remaining = Duration.ofMillis(next - now)
+    val advance = listOf(Duration.ofMinutes(15), Duration.ofMinutes(4))
+        .firstOrNull { remaining > it } ?: return normal
+    return minOf(normal, remaining.minus(advance))
+}
+
 internal data class LightStatus(val message: String, val times: List<Long>? = null) {
     fun text(now: Long): String {
         if (times == null) return message

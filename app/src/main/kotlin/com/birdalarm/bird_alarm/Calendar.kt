@@ -22,7 +22,31 @@ fun scheduleDayOf(date: LocalDate): ScheduleDay {
     return if (first == null) ScheduleDay.EarlyClass else ScheduleDay.Workday
 }
 
-/** 从 Cadence 读来的课表，只留每天第一节课的开始时刻。只在内存里，每次排闹钟前重读。 */
+/** 按日期合并两次查询。查询成功的空列表表示没课，失败时只沿用同一时区、同一天的记录。 */
+internal fun scheduleWeek(
+    first: LocalDate, starts: List<Long>?, zone: ZoneId, saved: Map<String, *>,
+): Map<LocalDate, Int> {
+    val dates = (0L..6L).map(first::plusDays)
+    if (starts == null) {
+        if (saved["zone"] != zone.id) return emptyMap()
+        return dates.mapNotNull { date ->
+            (saved[date.toString()] as? Int)?.takeIf { it in -1..1439 }?.let { date to it }
+        }.toMap()
+    }
+    return firstClasses(first, 7, starts, zone)
+}
+
+private fun firstClasses(first: LocalDate, days: Int, starts: List<Long>, zone: ZoneId): Map<LocalDate, Int> {
+    val next = (0 until days).associateTo(HashMap()) { first.plusDays(it.toLong()) to -1 }
+    for (ms in starts) {
+        val t = Instant.ofEpochMilli(ms).atZone(zone)
+        val current = next[t.toLocalDate()] ?: continue
+        val minute = t.hour * 60 + t.minute
+        if (current < 0 || minute < current) next[t.toLocalDate()] = minute
+    }
+    return next
+}
+
 object CadenceSchedule {
     // 日期 → 第一节课开始的分钟数（0 点起算），-1 = 那天没课；不在表里 = 不知道。
     @Volatile private var firstClass: Map<LocalDate, Int> = emptyMap()
@@ -34,16 +58,10 @@ object CadenceSchedule {
      * 表示读不到，这些天都当「不知道」。有变化返回 true。
      */
     fun update(firstDay: LocalDate, days: Int, starts: List<Long>?, zone: ZoneId = ZoneId.systemDefault()): Boolean {
-        val next = HashMap<LocalDate, Int>()
-        if (starts != null) {
-            for (i in 0 until days) next[firstDay.plusDays(i.toLong())] = -1
-            for (ms in starts) {
-                val t = Instant.ofEpochMilli(ms).atZone(zone).toLocalDateTime()
-                val current = next[t.toLocalDate()] ?: continue
-                val minute = t.hour * 60 + t.minute
-                if (current < 0 || minute < current) next[t.toLocalDate()] = minute
-            }
-        }
+        return replace(firstClasses(firstDay, if (starts == null) 0 else days, starts.orEmpty(), zone))
+    }
+
+    internal fun replace(next: Map<LocalDate, Int>): Boolean {
         val changed = next != firstClass
         firstClass = next
         return changed
