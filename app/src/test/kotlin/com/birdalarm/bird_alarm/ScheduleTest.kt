@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -338,6 +339,36 @@ class ScheduleTest {
     @After
     fun reset() {
         CadenceSchedule.update(monday, 0, null, zone)
+    }
+
+    @Test
+    fun `跨夜复查读不到课表时保留无早八的响铃和日出时间`() {
+        val day = LocalDate.of(2026, 12, 30)
+        val previous = scheduleWeek(day.minusDays(1), listOf(ms(12, 30, 16, 30), ms(12, 31, 8, 30)), zone, emptyMap<String, Int>())
+        val saved = previous.mapKeys { it.key.toString() } + ("zone" to zone.id)
+        val restored = scheduleWeek(day, null, zone, saved)
+        CadenceSchedule.replace(restored)
+        val course = alarm(RepeatRule.ClassSchedule, LocalTime.of(7, 20), lead = 30).copy(noEarlyTime = LocalTime.of(8, 40))
+        val queue = upcomingOccurrences(listOf(course), day.atStartOfDay(), count = 2, zone = zone)
+        assertEquals(listOf(ms(12, 30, 8, 40), ms(12, 31, 7, 20)), queue.map { it.first.epochMillis(zone) })
+        assertEquals(listOf(ms(12, 30, 8, 10), ms(12, 31, 6, 50)), lightStartTimes(queue, zone))
+        assertEquals(-1, restored[day.plusDays(2)])
+        assertNull(restored[day.plusDays(6)])
+        assertTrue(scheduleWeek(day, null, ZoneId.of("UTC"), saved).isEmpty())
+        assertEquals(-1, scheduleWeek(day, emptyList(), zone, saved)[day.plusDays(1)])
+        assertEquals(510, scheduleWeek(day, listOf(ms(12, 30, 8, 30)), zone, saved)[day])
+    }
+
+    @Test
+    fun `日出前复查避开已过时刻并保留更早的重试`() {
+        val hour = Duration.ofHours(1)
+        val times = listOf(-1000L, hour.toMillis())
+        fun delay(minute: Long) = lightCheckDelay(times, Duration.ofMinutes(minute).toMillis(), hour)
+        assertEquals(Duration.ofMinutes(45), delay(0))
+        assertEquals(Duration.ofMinutes(11), delay(45))
+        assertEquals(hour, delay(56))
+        assertEquals(hour, delay(60))
+        assertEquals(Duration.ofMinutes(2), lightCheckDelay(times, 0, Duration.ofMinutes(2)))
     }
 
     @Test

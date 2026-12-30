@@ -558,39 +558,56 @@ object Store {
             return false
         }
         val today = LocalDate.now()
-        val starts = withContext(Dispatchers.IO) { readCadence(today) }
-        scheduleUnavailable = starts == null
-        return CadenceSchedule.update(today, 14, starts).also { if (it) calendarVersion++ }
+        val zone = ZoneId.systemDefault()
+        val (days, unavailable) = withContext(Dispatchers.IO) {
+            val cache = app.getSharedPreferences("cadence_first_classes", Context.MODE_PRIVATE)
+            if (!Permissions.hasScheduleAccess(app) || !Permissions.hasScheduleProvider(app)) {
+                cache.edit().clear().apply()
+                return@withContext emptyMap<LocalDate, Int>() to true
+            }
+            val saved = cache.all
+            val weeks = readCadence(today, zone)
+            val next = scheduleWeek(today, weeks.first, zone, saved) +
+                scheduleWeek(today.plusDays(7), weeks.second, zone, saved)
+            if (weeks.first != null || weeks.second != null) {
+                val edit = cache.edit().clear().putString("zone", zone.id)
+                next.forEach { (date, minute) -> edit.putInt(date.toString(), minute) }
+                edit.apply()
+            }
+            next to (weeks.first == null || weeks.second == null)
+        }
+        scheduleUnavailable = unavailable
+        return CadenceSchedule.replace(days).also { if (it) calendarVersion++ }
     }
 
     // 接口约定见 Cadence 仓库的 docs/对外接口.md
-    private fun readCadence(first: LocalDate): List<Long>? {
-        if (!Permissions.hasScheduleAccess(app)) return null
-        if (android.os.SystemClock.elapsedRealtime() < cadenceRetryAt) return null
-        val out = ArrayList<Long>()
+    private fun readCadence(first: LocalDate, zone: ZoneId): Pair<List<Long>?, List<Long>?> {
+        if (android.os.SystemClock.elapsedRealtime() < cadenceRetryAt) return null to null
+        val weeks = arrayOfNulls<List<Long>>(2)
         val classes = Uri.parse("content://click.erikaalk.cadence.schedule/classes")
         try {
             // 课表进程退出时不能让系统连带终止响铃服务。两周共用同一连接。
-            val provider = app.contentResolver.acquireUnstableContentProviderClient(classes) ?: return null
+            val provider = app.contentResolver.acquireUnstableContentProviderClient(classes) ?: return null to null
             provider.use {
-                for (offset in listOf(0L, 7L)) {
-                    val from = first.plusDays(offset).atStartOfDay().epochMillis()
-                    val to = first.plusDays(offset + 7).atStartOfDay().epochMillis()
+                for (index in weeks.indices) {
+                    val offset = index * 7L
+                    val from = first.plusDays(offset).atStartOfDay(zone).toInstant().toEpochMilli()
+                    val to = first.plusDays(offset + 7).atStartOfDay(zone).toInstant().toEpochMilli()
                     val uri = classes.buildUpon().appendQueryParameter("from", from.toString())
                         .appendQueryParameter("to", to.toString()).build()
-                    provider.query(uri, null, null, null, null)?.use { c ->
+                    weeks[index] = provider.query(uri, null, null, null, null)?.use { c ->
                         val column = c.getColumnIndexOrThrow("start_ms")
-                        while (c.moveToNext()) out += c.getLong(column)
-                    } ?: return null
+                        buildList { while (c.moveToNext()) add(c.getLong(column)) }
+                    }
                 }
             }
         } catch (error: Exception) {
             if (error is android.os.DeadObjectException) {
                 cadenceRetryAt = android.os.SystemClock.elapsedRealtime() + 30_000L
             }
-            return null
+            android.util.Log.w("BirdAlarm", "课表查询中断：${error.javaClass.simpleName}")
         }
-        return out
+        return weeks[0] to weeks[1]
     }
 
     /** 后台定时复查：HA 可能在推送成功之后才掉线，所以内容没变也重推一次。 */
@@ -671,6 +688,7 @@ object Store {
         }
         val millis = System.currentTimeMillis()
         val times = upcomingLightTimes(alarms, skipped(), lightTold, millis)
+        LightSync.schedule(app, lightCheckDelay(times, millis, LIGHT_RECHECK))
         val body = JSONObject().put("linked", linked).put("times", JSONArray(times.map { it / 1000 })).toString()
         val request = url to body
         if (!force && request == lastLightPush) return@withLock
